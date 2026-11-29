@@ -23,7 +23,10 @@ from typing import Callable
 
 from .. import APP_NAME, __version__, paths
 
-STATIC = Path(__file__).resolve().parent / "static"
+WEB = Path(__file__).resolve().parent.parent / "web"     # الواجهة الجديدة (كمبيوتر + موبايل)
+_MIME = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".svg": "image/svg+xml", ".png": "image/png", ".html": "text/html; charset=utf-8",
+         ".txt": "text/plain; charset=utf-8", ".woff2": "font/woff2", ".json": "application/json"}
 DEFAULT_PORT = 8765
 MAX_UPLOAD = 1024 * 1024 * 1024  # 1 جيجا
 
@@ -151,6 +154,70 @@ class MobileServer:
     def new_token(self):
         self.token = reset_token()
 
+    # ------------------------------------------------------------ الإعدادات
+    def _settings_file(self) -> Path:
+        return paths.user_data_dir() / "settings.json"
+
+    def get_settings(self) -> dict:
+        d = {"use_ai": True, "pitch_engine": "auto", "melody_source": "auto"}
+        try:
+            d.update(json.loads(self._settings_file().read_text(encoding="utf-8")))
+        except Exception:
+            pass
+        return d
+
+    def settings_with_device(self) -> dict:
+        d = self.get_settings()
+        try:
+            from ..engine.separate_mdx import available_providers, device_label
+            d["device"] = device_label(available_providers())
+        except Exception:
+            d["device"] = "البروسيسور"
+        return d
+
+    def set_settings(self, data: dict) -> dict:
+        d = self.get_settings()
+        for k in ("use_ai", "pitch_engine", "melody_source"):
+            if k in data:
+                d[k] = data[k]
+        try:
+            self._settings_file().write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+        return d
+
+    def current_settings(self):
+        from ..pipeline import Settings
+
+        d = self.get_settings()
+        return Settings(use_demucs=bool(d.get("use_ai", True)),
+                        pitch_engine=str(d.get("pitch_engine", "auto")),
+                        melody_source=str(d.get("melody_source", "auto")))
+
+    def save_export(self, kind: str, dest: str) -> dict:
+        """حفظ ملف (MIDI / CSV / تقرير) في المكان اللي المستخدم اختاره من نافذة الحفظ."""
+        with self.lock:
+            res = self.result
+        if res is None or not dest:
+            return {"ok": False, "error": "مافيش نتيجة"}
+        out = Path(dest)
+        try:
+            if kind in ("midi", "midi_flat"):
+                from ..midi_export import export_midi
+                export_midi(res.notes, out, bpm=res.rhythm.bpm, use_pitch_bend=kind == "midi",
+                            title=res.title)
+            elif kind == "csv":
+                from ..report_html import notes_csv
+                out.write_text(notes_csv(res), encoding="utf-8")
+            elif kind == "report":
+                from ..report_html import build_report_html
+                out.write_text(build_report_html(res), encoding="utf-8")
+            else:
+                return {"ok": False, "error": "نوع مش معروف"}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "path": str(out)}
+
     # ------------------------------------------------------------ النتيجة الحالية
     def set_result(self, res):
         """بتتنادى من البرنامج على الكمبيوتر كمان — فالموبايل بيشوف آخر تحليل في الحالتين."""
@@ -199,7 +266,7 @@ class MobileServer:
                 self.job["progress"] = float(f)
                 self.job["message"] = str(msg)
 
-        settings = self.settings_provider() if self.settings_provider else Settings()
+        settings = self.settings_provider() if self.settings_provider else self.current_settings()
         try:
             if is_url:
                 res = analyze_url(source, settings, progress, cancel=lambda: self._cancel)
@@ -387,9 +454,15 @@ def _make_handler(srv: MobileServer):
             if p in ("/", "/index.html"):
                 if not self._authorized():
                     return self._forbidden()
-                html = (STATIC / "index.html").read_bytes()
+                html = (WEB / "index.html").read_bytes()
                 return self._send(200, html, "text/html; charset=utf-8", {
                     "Set-Cookie": f"mt={srv.token}; Max-Age=31536000; Path=/; SameSite=Lax"})
+            if p.startswith("/static/"):
+                rel = p[len("/static/"):]
+                f = (WEB / rel).resolve()
+                if WEB.resolve() not in f.parents or not f.is_file():
+                    return self._send(404, b"", "text/plain")
+                return self._send(200, f.read_bytes(), _MIME.get(f.suffix, "application/octet-stream"))
             if p == "/manifest.webmanifest":
                 man = {
                     "name": APP_NAME, "short_name": "المقامات", "dir": "rtl", "lang": "ar",
@@ -431,8 +504,24 @@ def _make_handler(srv: MobileServer):
                 return self._send_file(f, ctype)
             if p == "/api/export/melody.mid":
                 return self._export_midi()
-            if p == "/api/export/report.pdf":
-                return self._export_pdf()
+            if p == "/api/settings":
+                return self._json(srv.settings_with_device())
+            if p == "/api/report.html":
+                from ..report_html import build_report_html
+                with srv.lock:
+                    res = srv.result
+                if res is None:
+                    return self._json({"error": "no result"}, 404)
+                return self._send(200, build_report_html(res).encode("utf-8"), "text/html; charset=utf-8")
+            if p == "/api/export/notes.csv":
+                from ..report_html import notes_csv
+                with srv.lock:
+                    res = srv.result
+                if res is None:
+                    return self._json({"error": "no result"}, 404)
+                return self._send(200, notes_csv(res).encode("utf-8"), "text/csv; charset=utf-8",
+                                  {"Content-Disposition": "attachment; filename*=UTF-8''"
+                                   + urllib.parse.quote(self._safe_title() + ".csv")})
             return self._json({"error": "not found"}, 404)
 
         def _safe_title(self) -> str:
@@ -451,17 +540,6 @@ def _make_handler(srv: MobileServer):
             out = paths.cache_dir() / f"mobile_{int(time.time() * 1000)}.mid"
             export_midi(res.notes, out, bpm=res.rhythm.bpm, use_pitch_bend=bend, title=res.title)
             self._send_file(out, "audio/midi", download=f"{self._safe_title()}.mid")
-
-        def _export_pdf(self):
-            from ..report import export_pdf
-
-            with srv.lock:
-                res = srv.result
-            if res is None:
-                return self._json({"error": "no result"}, 404)
-            out = paths.cache_dir() / "mobile_report.pdf"
-            srv.gui_call(lambda: export_pdf(res, out))   # الرسم لازم يحصل في thread الواجهة
-            self._send_file(out, "application/pdf")
 
         # -------------------------------------------------- POST
         def do_POST(self):
@@ -503,6 +581,25 @@ def _make_handler(srv: MobileServer):
                         return self._json({"ok": False, "error": "الرفع اتقطع"}, 400)
                     ok, err = srv.start_job(str(dest), False, Path(name).stem)
                     return self._json({"ok": ok, "error": err}, 200 if ok else 409)
+                if p == "/api/settings":
+                    body = json.loads(self._read_body(64 * 1024) or b"{}")
+                    return self._json(srv.set_settings(body))
+                if p == "/api/analyze/path":
+                    # بس من نفس الجهاز (نافذة البرنامج) — مش من الموبايل
+                    if self.client_address[0] not in ("127.0.0.1", "::1"):
+                        return self._json({"ok": False, "error": "مش مسموح"}, 403)
+                    body = json.loads(self._read_body(64 * 1024) or b"{}")
+                    fp = Path(str(body.get("path", "")))
+                    if not fp.is_file():
+                        return self._json({"ok": False, "error": "الملف مش موجود"}, 400)
+                    ok, err = srv.start_job(str(fp), False, fp.stem)
+                    return self._json({"ok": ok, "error": err}, 200 if ok else 409)
+                if p == "/api/export/save":
+                    if self.client_address[0] not in ("127.0.0.1", "::1"):
+                        return self._json({"ok": False, "error": "مش مسموح"}, 403)
+                    body = json.loads(self._read_body(64 * 1024) or b"{}")
+                    return self._json(srv.save_export(str(body.get("kind", "")),
+                                                      str(body.get("path", ""))))
                 if p == "/api/cancel":
                     self._read_body(1024)
                     srv.cancel_job()

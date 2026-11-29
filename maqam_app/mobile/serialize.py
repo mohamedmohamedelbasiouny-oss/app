@@ -82,6 +82,7 @@ def result_to_json(res: AnalysisResult) -> dict:
             "color": b.color,
             "alternatives": [c.title() for c in res.maqam.ranking[1:5]
                              if not (c.maqam.key == b.maqam.key and c.tonic == b.tonic)][:3],
+            "candidates": _candidates(res),
             "histogram": [round(float(x), 4) for x in res.maqam.histogram],
             "scale_pcs": b.scale_pcs(),
             "tonic_pc": b.tonic,
@@ -134,3 +135,20 @@ def _score(res):
                       "western": nn.western})
     return {"pages": len(sc.svg_pages), "bpm": round(sc.bpm), "meter": sc.meter,
             "notes": notes}
+
+
+def _candidates(res, k: int = 3):
+    """أعلى 3 احتمالات (مقام مختلف أو قرار مختلف) بنسب متجمعة."""
+    out, seen = [], set()
+    total = 0.0
+    for c in res.maqam.ranking:
+        key = (c.maqam.key, c.tonic)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"name": c.display_name, "tonic": c.tonic_text, "p": float(c.probability),
+                    "color": c.color})
+        total += c.probability
+        if len(out) >= k:
+            break
+    return out

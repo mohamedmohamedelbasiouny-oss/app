@@ -49,13 +49,10 @@ def run(out_path: str | None = None) -> int:
             "separation": res.separation_method, "engine": res.pitch.engine,
             "notes": len(res.notes), "warnings": res.warnings,
         })
-        from PySide6.QtWidgets import QApplication
-
-        app = QApplication.instance() or QApplication(sys.argv[:1])  # noqa: F841
         from .midi_export import export_midi
-        from .report import export_pdf
+        from .report_html import build_report_html
 
-        export_pdf(res, work / "selftest.pdf")
+        (work / "selftest_report.html").write_text(build_report_html(res), encoding="utf-8")
         export_midi(res.notes, work / "selftest.mid", bpm=res.rhythm.bpm)
         checks = {
             "maqam": b.maqam.key == "bayati" and b.tonic == 4,
@@ -64,7 +61,7 @@ def run(out_path: str | None = None) -> int:
             "separation": res.separation_method == "mdx",
             "fcpe": res.pitch.engine == "FCPE",
             "score": res.score is not None and len(res.score.svg_pages) > 0,
-            "pdf": (work / "selftest.pdf").stat().st_size > 10000,
+            "report": (work / "selftest_report.html").stat().st_size > 10000,
         }
         report["checks"] = checks
         report["ok"] = all(checks.values())

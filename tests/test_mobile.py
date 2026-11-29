@@ -18,8 +18,6 @@ from synth import SR, maqam_melody, percussion
 
 @pytest.fixture(scope="module")
 def server():
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])  # noqa: F841 (للـ PDF)
     srv = MobileServer(settings_provider=lambda: Settings(use_demucs=False,
                                                           pitch_engine="auto"))
     srv.start(port=18765, host="127.0.0.1")
@@ -93,8 +91,12 @@ def test_audio_range_for_safari(server):
 def test_exports(server):
     mid = _req(server, "/api/export/melody.mid?bend=1").read()
     assert mid[:4] == b"MThd"
-    pdf = _req(server, "/api/export/report.pdf").read()
-    assert pdf[:4] == b"%PDF"
+    rep = _req(server, "/api/report.html").read().decode("utf-8")
+    assert rep.startswith("<!doctype html>") and "<svg" in rep
+    csv = _req(server, "/api/export/notes.csv").read().decode("utf-8-sig")
+    assert csv.startswith("start,end")
+    page = _req(server, "/static/app.js", token=False).read()
+    assert b"requestAnimationFrame" in page
     man = json.loads(_req(server, "/manifest.webmanifest", token=False).read())
     assert server.token in man["start_url"]
 

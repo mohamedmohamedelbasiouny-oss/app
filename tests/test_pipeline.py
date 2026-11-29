@@ -77,13 +77,13 @@ def test_midi_export(result, tmp_path):
     assert bends and all(abs(b.pitch + 2048) < 5 for b in bends)   # -50 cent بالظبط
 
 
-def test_pdf_report(result, tmp_path):
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])  # noqa: F841
-    from maqam_app.report import export_pdf
-    p = export_pdf(result, tmp_path / "r.pdf")
-    data = p.read_bytes()
-    assert data.startswith(b"%PDF") and len(data) > 20_000
+def test_html_report(result):
+    from maqam_app.report_html import build_report_html, notes_csv
+    html = build_report_html(result)
+    assert html.startswith("<!doctype html>") and "<svg" in html and len(html) > 20_000
+    assert result.maqam.global_best.display_name in html
+    csv = notes_csv(result)
+    assert csv.count("\n") == len(result.notes) + 1
 
 
 def test_scale_tuning_rules():

@@ -233,7 +233,8 @@ def build_mei(events, meter: str, key_sig: str, key_map: dict[str, str], bpm: fl
                 acc_attr = f' accid="{want}"'
                 acc_state[letter] = want
             else:
-                acc_attr = f' accid.ges="{want}"' if want != "n" else ""
+                # Verovio بيقبل accid.ges للعلامات العادية بس (مش الربع تون)
+                acc_attr = f' accid.ges="{want}"' if want in ("s", "f") else ""
             tie = ""
             if tie_next and tie_open:
                 tie = ' tie="m"'
