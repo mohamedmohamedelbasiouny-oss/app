@@ -128,7 +128,17 @@ def tonic_evidence(notes: list[NoteEvent], phrase_gap: float = 0.25) -> np.ndarr
 # - الجنس الأساسي والقرار والغماز ليهم وزن أكبر.
 BIN_C = 10                      # سنت لكل خانة
 NB = 1200 // BIN_C              # 120 خانة في الأوكتاف
-NEUTRAL_SHIFT = -8.0            # كام سنت الربع تون المصري أوطى من النص بالظبط
+NEUTRAL_SHIFT = -10.0           # كام سنت الربع تون المصري أوطى من النص بالظبط (اتقاس: ثالثة الراست ≈ 340)
+# أوزان المقارنة — متظبطة على أغاني مصرية حقيقية (شوف tools/tune_maqam.py)
+PARAMS = {
+    "out_penalty": 0.6,      # عقاب النوتات اللي برة السلم
+    "tonic_w": 0.3,          # وزن دليل القرار (نهايات الجمل/المدة/الواطي)
+    "prior_w": 1.0,          # وزن شهرة المقام
+    "alt_w": 0.2,            # وزن الدرجات البديلة
+    "quarter_tonic_pen": 0.0,  # عقاب تفسير الأغنية كمقام قراره ربع تون (سيكاه/هزام/عراق)
+    "sigma_n": 16.0,         # عرض الدرجة العادية (سنت)
+    "sigma_q": 22.0,         # عرض الدرجة الربع تون (سنت)
+}
 _TPL_CACHE: dict[str, tuple[np.ndarray, np.ndarray]] = {}
 
 
@@ -138,15 +148,46 @@ def _circ_gauss(center_c: float, sigma_c: float) -> np.ndarray:
     return np.exp(-0.5 * (d / sigma_c) ** 2)
 
 
+LEARNED_W = 0.4                 # نسبة القالب المتعلّم من تسجيلات حقيقية (0 = نظري بس)
+_LEARNED: dict[str, np.ndarray] | None = None
+
+
+def learned_templates() -> dict[str, np.ndarray]:
+    """قوالب العائلات المتعلّمة من 574 تسجيل عربي حقيقي (tools/learn_templates.py)."""
+    global _LEARNED
+    if _LEARNED is None:
+        from pathlib import Path
+        f = Path(__file__).resolve().parent / "data" / "learned_templates.npz"
+        _LEARNED = {}
+        if f.exists():
+            with np.load(f, allow_pickle=False) as z:
+                _LEARNED = {k: z[k].astype(float) for k in z.files}
+    return _LEARNED
+
+
 def maqam_template(m: Maqam) -> tuple[np.ndarray, np.ndarray]:
-    """(القالب، قناع "جوه السلم") — نسبة للقرار عند الخانة 0."""
+    """(القالب، قناع "جوه السلم") — نسبة للقرار عند الخانة 0.
+    القالب = خليط من القالب المتعلّم لعائلة المقام (تلوين وأوزان حقيقية) والقالب النظري
+    للمقام نفسه (عشان نفرّق بين مقامات نفس العائلة، زي البياتي والحسيني والشوري)."""
     if m.key in _TPL_CACHE:
         return _TPL_CACHE[m.key]
+    tpl, inside = _theory_template(m)
+    # القالب المتعلّم بيوصف العائلة الأساسية بس (راست، بياتي، صبا...)؛ الفروع (سوزناك، حسيني،
+    # صبا زمزم...) بتفضل نظري عشان الفرق بينها وبين الأصل يفضل واضح
+    fam = learned_templates().get(m.family) if m.key == m.family else None
+    if fam is not None and LEARNED_W > 0:
+        mix = LEARNED_W * fam / (np.linalg.norm(fam) + 1e-12) + (1 - LEARNED_W) * tpl
+        tpl = mix / (np.linalg.norm(mix) + 1e-12)
+    _TPL_CACHE[m.key] = (tpl, inside)
+    return tpl, inside
+
+
+def _theory_template(m: Maqam) -> tuple[np.ndarray, np.ndarray]:
     lower = {s % 24 for s in m.lower_notes()}
     gh = m.ghammaz_pos() % 24
     tpl = np.zeros(NB)
     inside = np.zeros(NB)
-    degs = [(d % 24, 1.0) for d in m.scale] + [(a % 24, 0.35) for a in m.alternates]
+    degs = [(d % 24, 1.0) for d in m.scale] + [(a % 24, PARAMS["alt_w"]) for a in m.alternates]
     for d, base_w in degs:
         neutral = d % 2 == 1
         c = d * 50.0 + (NEUTRAL_SHIFT if neutral else 0.0)
@@ -157,10 +198,9 @@ def maqam_template(m: Maqam) -> tuple[np.ndarray, np.ndarray]:
             w *= 1.25
         if d == gh:
             w *= 1.2
-        tpl += w * _circ_gauss(c, 22.0 if neutral else 16.0)
+        tpl += w * _circ_gauss(c, PARAMS["sigma_q"] if neutral else PARAMS["sigma_n"])
         inside = np.maximum(inside, _circ_gauss(c, 30.0))
     tpl /= np.linalg.norm(tpl) + 1e-12
-    _TPL_CACHE[m.key] = (tpl, inside)
     return tpl, inside
 
 
@@ -203,7 +243,8 @@ def _score(m: Maqam, tonic: int, hf: np.ndarray, tonic_rel: np.ndarray) -> tuple
     cos = float(hf @ T / (np.linalg.norm(hf) + 1e-12))
     fit = float((hf * I).sum())
     out = max(0.0, 1.0 - fit)
-    score = cos - 0.9 * out + 0.45 * float(tonic_rel[tonic % 24]) + 0.5 * m.prior
+    score = (cos - PARAMS["out_penalty"] * out + PARAMS["tonic_w"] * float(tonic_rel[tonic % 24])
+             + PARAMS["prior_w"] * m.prior)
     return score, fit
 
 
@@ -410,7 +451,9 @@ def joint_tuning_offset(raw_cents: np.ndarray, conf: np.ndarray, raw_notes: list
         for b in range(NB):
             T = np.roll(tpl, b)
             fit = float((hf * np.roll(inside, b)).sum())
-            sc = float(hn @ T) - 0.9 * max(0.0, 1 - fit) + 0.45 * float(te_rel[b]) + 0.5 * m.prior
+            sc = (float(hn @ T) - PARAMS["out_penalty"] * max(0.0, 1 - fit)
+                  + PARAMS["tonic_w"] * float(te_rel[b]) + PARAMS["prior_w"] * m.prior
+                  - (PARAMS["quarter_tonic_pen"] if m.default_tonic % 2 == 1 else 0.0))
             results.append((sc, m, b))
     results.sort(key=lambda r: r[0], reverse=True)
     sc, m, b = results[0]

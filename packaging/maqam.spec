@@ -16,6 +16,7 @@ for pkg in ("librosa", "yt_dlp_ejs", "lazy_loader", "resampy", "verovio", "webvi
         pass
 datas += [(str(PKG / "icon.ico"), "packaging"), (str(PKG / "icon.png"), "packaging")]
 datas += [(str(ROOT / "maqam_app" / "web"), "maqam_app/web")]
+datas += [(str(ROOT / "maqam_app" / "data"), "maqam_app/data")]
 if (PKG / "models").exists():
     datas += [(str(PKG / "models"), "models")]
 

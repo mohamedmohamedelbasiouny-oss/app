@@ -218,6 +218,54 @@ class MobileServer:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "path": str(out)}
 
+    # ------------------------------------------------------------ تصحيح المقام يدويًا
+    def apply_override(self, maqam_key: str, tonic: int) -> dict:
+        """المستخدم بيختار المقام والقرار الصح — بنحدّث النوتة وإعدادات الأورج على طول."""
+        from ..maqam_db import MAQAM_BY_KEY
+        from ..maqam_detect import MaqamCandidate, Section
+        from ..organ import organ_settings
+        from ..score import build_score
+
+        with self.lock:
+            res = self.result
+        if res is None or maqam_key not in MAQAM_BY_KEY:
+            return {"ok": False, "error": "مقام مش معروف"}
+        tonic = int(tonic) % 24
+        cand = MaqamCandidate(MAQAM_BY_KEY[maqam_key], tonic, 1.0, 1.0, 1.0)
+        if not hasattr(res, "auto_maqam"):
+            res.auto_maqam = (res.maqam.global_best, list(res.maqam.sections), res.organ,
+                              list(res.section_organ))
+        res.maqam.global_best = cand
+        res.maqam.ranking = [cand] + [c for c in res.maqam.ranking
+                                      if not (c.maqam.key == maqam_key and c.tonic == tonic)]
+        res.maqam.sections = [Section(0.0, res.duration, cand, [])]
+        res.organ = organ_settings(cand, res.tuning, res.rhythm)
+        res.section_organ = [res.organ]
+        res.user_override = True
+        try:
+            res.score = build_score(res)
+        except Exception:
+            pass
+        self.set_result(res)
+        return {"ok": True}
+
+    def reset_override(self) -> dict:
+        with self.lock:
+            res = self.result
+        if res is None or not hasattr(res, "auto_maqam"):
+            return {"ok": False}
+        best, sections, organ, sorg = res.auto_maqam
+        res.maqam.global_best, res.maqam.sections, res.organ, res.section_organ = best, sections, organ, sorg
+        res.user_override = False
+        del res.auto_maqam
+        try:
+            from ..score import build_score
+            res.score = build_score(res)
+        except Exception:
+            pass
+        self.set_result(res)
+        return {"ok": True}
+
     # ------------------------------------------------------------ النتيجة الحالية
     def set_result(self, res):
         """بتتنادى من البرنامج على الكمبيوتر كمان — فالموبايل بيشوف آخر تحليل في الحالتين."""
@@ -584,6 +632,12 @@ def _make_handler(srv: MobileServer):
                 if p == "/api/settings":
                     body = json.loads(self._read_body(64 * 1024) or b"{}")
                     return self._json(srv.set_settings(body))
+                if p == "/api/override":
+                    body = json.loads(self._read_body(64 * 1024) or b"{}")
+                    if body.get("reset"):
+                        return self._json(srv.reset_override())
+                    return self._json(srv.apply_override(str(body.get("maqam", "")),
+                                                         int(body.get("tonic", 0))))
                 if p == "/api/analyze/path":
                     # بس من نفس الجهاز (نافذة البرنامج) — مش من الموبايل
                     if self.client_address[0] not in ("127.0.0.1", "::1"):

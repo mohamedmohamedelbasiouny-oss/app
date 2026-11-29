@@ -234,9 +234,18 @@ function renderMaqam() {
       <div>القرار: ${esc(M.tonic)}</div>
       <div class="dim" style="margin-top:6px">${M.ajnas.map(esc).join("<br>")}</div>
       <div class="dim" style="margin-top:6px">${esc(M.description)}</div></div>
-    <div class="card"><h4>أعلى الاحتمالات</h4>
-      ${cands.map((c) => `<div class="cand"><span>${esc(c.name)} <span class="dim">— ${esc(c.tonic)}</span></span><b class="ltr">${Math.round(c.p * 100)}%</b>
+    <div class="card"><h4>${R.override ? "اخترته انت" : "أعلى الاحتمالات — دوس على الصح لو مش الأول"}</h4>
+      ${cands.map((c, i) => `<div class="cand"><span>${esc(c.name)} <span class="dim">— ${esc(c.tonic)}</span></span>
+        <span>${i > 0 && !R.override ? `<button class="btn sm pick" data-k="${c.key}" data-t="${c.tonic_pc}">ده الصح</button> ` : ""}<b class="ltr">${Math.round(c.p * 100)}%</b></span>
         <div class="pbar"><div style="width:${Math.round(c.p * 100)}%;background:${c.color}"></div></div></div>`).join("")}</div>
+    <div class="card"><h4>المقام الصح (لو عارفه)</h4>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <select id="ovMaqam" style="flex:1">${R.maqam_list.map((m) => `<option value="${m.key}" ${m.key === M.key ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
+        <select id="ovTonic" style="flex:1">${R.tonic_list.map((t) => `<option value="${t.pc}" ${t.pc === M.tonic_pc ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select>
+      </div>
+      <div style="display:flex;gap:6px;margin-top:8px"><button class="btn accent sm" id="ovApply">طبّق</button>
+        ${R.override ? `<button class="btn sm" id="ovReset">رجّع اللي البرنامج طلّعه</button>` : ""}</div>
+      <div class="dim" style="margin-top:6px">النوتة الموسيقية وإعدادات الأورج والربع تون بيتحدثوا على طول.</div></div>
     <div class="card"><h4>المقاطع والتحويلات — دوس على مقطع يشتغل من عنده</h4>
       ${R.sections.map((s, i) => `<button class="sec" data-i="${i}" data-s="${s.start}" style="border-color:${s.color}">
         <span class="t">${fmt(s.start)} – ${fmt(s.end)}</span><b>${esc(s.name)}</b><div class="dim">القرار: ${esc(s.tonic)} • ${Math.round(s.probability * 100)}%</div></button>`).join("")}</div>
@@ -244,6 +253,11 @@ function renderMaqam() {
       <div class="hist">${h.map((v, i) => `<div class="${i === M.tonic_pc ? "tn" : sc.has(i) ? "s" : ""}" style="height:${Math.max(2, (v / mx) * 100)}%"></div>`).join("")}</div>
       <div class="histlab">${L.map((l) => `<span>${l}</span>`).join("")}</div></div>`;
   $("tab-maqam").querySelectorAll(".sec").forEach((b) => (b.onclick = () => playFrom(+b.dataset.s)));
+  const override = async (body) => { try { await api("/api/override", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); toast("اتحدث المقام"); poll(true); } catch (e) { toast(e.message); } };
+  $("tab-maqam").querySelectorAll(".pick").forEach((b) => (b.onclick = () => override({ maqam: b.dataset.k, tonic: +b.dataset.t })));
+  $("ovMaqam").onchange = () => { const m = R.maqam_list.find((x) => x.key === $("ovMaqam").value); if (m) $("ovTonic").value = m.tonic; };
+  $("ovApply").onclick = () => override({ maqam: $("ovMaqam").value, tonic: +$("ovTonic").value });
+  if ($("ovReset")) $("ovReset").onclick = () => override({ reset: true });
 }
 // -------- النوتات
 function renderNotes() {

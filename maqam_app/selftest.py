@@ -62,6 +62,9 @@ def run(out_path: str | None = None) -> int:
             "fcpe": res.pitch.engine == "FCPE",
             "score": res.score is not None and len(res.score.svg_pages) > 0,
             "report": (work / "selftest_report.html").stat().st_size > 10000,
+            "learned": len(__import__("maqam_app.maqam_detect", fromlist=["x"])
+                           .learned_templates()) >= 6,
+            "web": (__import__("maqam_app.mobile.server", fromlist=["x"]).WEB / "app.js").exists(),
         }
         report["checks"] = checks
         report["ok"] = all(checks.values())

@@ -106,3 +106,19 @@ def test_bad_url_rejected(server):
         _req(server, "/api/analyze/url", data=json.dumps({"url": "مش لينك"}).encode(),
              method="POST", headers={"Content-Type": "application/json"})
     assert e.value.code == 400
+
+
+def test_manual_maqam_override(server):
+    before = json.loads(_req(server, "/api/result").read())
+    r = _req(server, "/api/override", data=json.dumps({"maqam": "bayati", "tonic": 4}).encode(),
+             method="POST", headers={"Content-Type": "application/json"})
+    assert json.loads(r.read())["ok"]
+    after = json.loads(_req(server, "/api/result").read())
+    assert after["override"] and after["maqam"]["key"] == "bayati"
+    assert "دوكاه" in after["maqam"]["tonic"]
+    assert after["organ"]["offsets"][4] == -50          # البياتي على ري: مي −50
+    assert len(after["sections"]) == 1 and after["score"]["pages"] >= 1
+    r = _req(server, "/api/override", data=json.dumps({"reset": True}).encode(), method="POST",
+             headers={"Content-Type": "application/json"})
+    back = json.loads(_req(server, "/api/result").read())
+    assert not back["override"] and back["maqam"]["key"] == before["maqam"]["key"]

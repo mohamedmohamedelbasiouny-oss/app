@@ -85,6 +85,7 @@ def result_to_json(res: AnalysisResult) -> dict:
             "candidates": _candidates(res),
             "histogram": [round(float(x), 4) for x in res.maqam.histogram],
             "scale_pcs": b.scale_pcs(),
+            "key": b.maqam.key,
             "tonic_pc": b.tonic,
         },
         "sections": [{
@@ -117,7 +118,20 @@ def result_to_json(res: AnalysisResult) -> dict:
                             "instruments", "drums")
                   if k in res.playback],
         "score": _score(res),
+        "override": bool(getattr(res, "user_override", False)),
+        "maqam_list": _maqam_list(),
+        "tonic_list": [{"pc": pc, "label": _tonic_label(pc)} for pc in range(24)],
     }
+
+
+def _maqam_list():
+    from ..maqam_db import MAQAMAT
+    return [{"key": m.key, "name": m.name_ar, "tonic": m.default_tonic} for m in MAQAMAT]
+
+
+def _tonic_label(pc):
+    from ..notes import tonic_label
+    return tonic_label(pc)
 
 
 def _score(res):
@@ -147,7 +161,7 @@ def _candidates(res, k: int = 3):
             continue
         seen.add(key)
         out.append({"name": c.display_name, "tonic": c.tonic_text, "p": float(c.probability),
-                    "color": c.color})
+                    "color": c.color, "key": c.maqam.key, "tonic_pc": int(c.tonic)})
         total += c.probability
         if len(out) >= k:
             break
