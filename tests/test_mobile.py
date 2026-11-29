@@ -21,7 +21,7 @@ def server():
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])  # noqa: F841 (للـ PDF)
     srv = MobileServer(settings_provider=lambda: Settings(use_demucs=False,
-                                                          pitch_engine="crepe-tiny"))
+                                                          pitch_engine="auto"))
     srv.start(port=18765, host="127.0.0.1")
     yield srv
     srv.stop()

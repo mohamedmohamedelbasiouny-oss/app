@@ -21,7 +21,7 @@ def run(out_path: str | None = None) -> int:
         from . import paths
         from .maqam_db import MAQAM_BY_KEY
         from .pipeline import Settings, analyze_file
-        from .separation import demucs_available
+        from .separation import mdx_available
         from .synth import SR, maqam_melody, percussion
 
         work = paths.cache_dir() / "selftest"
@@ -30,7 +30,7 @@ def run(out_path: str | None = None) -> int:
         y = mel + percussion("maqsum", 100, len(mel) / SR)[: len(mel)]
         wav = work / "selftest.wav"
         sf.write(wav, np.stack([y, y], axis=1), SR)
-        report["demucs_available"] = demucs_available()
+        report["separation_model"] = mdx_available()
         report["ffmpeg"] = paths.ffmpeg_exe()
 
         # MP3 عشان نختبر فك الصيغ بـ ffmpeg كمان
@@ -61,7 +61,9 @@ def run(out_path: str | None = None) -> int:
             "maqam": b.maqam.key == "bayati" and b.tonic == 4,
             "rhythm": res.rhythm.iqa.key == "maqsum" and abs(res.rhythm.bpm - 100) < 5,
             "tuning": abs(res.tuning.offset_cents - 23.6) < 10,
-            "demucs": res.separation_method == "demucs",
+            "separation": res.separation_method == "mdx",
+            "fcpe": res.pitch.engine == "FCPE",
+            "score": res.score is not None and len(res.score.svg_pages) > 0,
             "pdf": (work / "selftest.pdf").stat().st_size > 10000,
         }
         report["checks"] = checks

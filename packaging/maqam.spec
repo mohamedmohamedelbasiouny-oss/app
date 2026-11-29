@@ -9,7 +9,7 @@ ROOT = Path(SPECPATH).parent
 PKG = ROOT / "packaging"
 
 datas = []
-for pkg in ("librosa", "demucs", "torchcrepe", "yt_dlp_ejs", "lazy_loader", "resampy", "verovio"):
+for pkg in ("librosa", "yt_dlp_ejs", "lazy_loader", "resampy", "verovio"):
     try:
         datas += collect_data_files(pkg)
     except Exception:
@@ -25,8 +25,8 @@ if (PKG / "bin").exists():
         binaries.append((str(f), "bin"))
 
 hiddenimports = []
-for pkg in ("yt_dlp", "demucs", "torchcrepe", "julius", "openunmix", "einops", "mido",
-            "sklearn.utils", "soxr", "maqam_app", "huggingface_hub", "safetensors", "segno", "verovio"):
+for pkg in ("yt_dlp", "mido", "sklearn.utils", "soxr", "maqam_app", "segno", "verovio",
+            "onnxruntime"):
     try:
         hiddenimports += collect_submodules(pkg)
     except Exception:
@@ -42,7 +42,8 @@ a = Analysis(
     hookspath=[],
     runtime_hooks=[],
     excludes=["tkinter", "matplotlib", "IPython", "jupyter", "notebook", "tensorboard",
-              "torch.utils.tensorboard", "pytest", "PyQt5", "PyQt6", "tensorflow"],
+              "torch", "torchaudio", "torchvision", "torchcrepe", "torchfcpe", "demucs",
+              "pytest", "PyQt5", "PyQt6", "tensorflow", "audio_separator"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

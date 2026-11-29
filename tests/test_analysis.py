@@ -10,7 +10,7 @@ from maqam_app.audio_io import load_audio, AUDIO_EXTENSIONS
 from maqam_app.maqam_db import MAQAMAT
 from maqam_app.maqam_detect import detect
 from maqam_app.notes import qt_index_to_cents
-from maqam_app.pitch import crepe_available, track_crepe, track_pyin
+from maqam_app.pitch import fcpe_available, track_fcpe, track_pyin
 from maqam_app.rhythm import IQAAT, analyze as analyze_rhythm
 from maqam_app.transcribe import transcribe
 from maqam_app.tuning import corrected_cents, estimate_tuning
@@ -22,14 +22,13 @@ KNOWN = [0, 4, 8, 10, 14, 18, 22, 7, 21, -3]
 KNOWN_SOLFEGE = ["دو", "ري", "مي", "فا", "صول", "لا", "سي", "مي نص بيمول", "سي نص بيمول",
                  "سي نص بيمول"]
 
-ENGINES = ["pyin"] + (["crepe-tiny", "crepe-full"] if crepe_available() else [])
+ENGINES = ["pyin"] + (["fcpe"] if fcpe_available() else [])
 
 
 def _track(engine, y):
     if engine == "pyin":
         return track_pyin(y, SR)
-    return track_crepe(y, SR, model="tiny" if engine == "crepe-tiny" else "full",
-                       hop_s=0.01 if engine == "crepe-tiny" else 0.02)
+    return track_fcpe(y, SR)
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -130,3 +129,44 @@ def test_load_many_formats(tmp_path, ext):
     assert a.sr == 22050
     assert 1.3 < a.duration < 2.2
     assert np.max(np.abs(a.y)) > 0.05
+
+
+def test_mdx_separation_engine_matches_shapes():
+    from maqam_app import paths
+    from maqam_app.engine.separate_mdx import MdxSeparator
+    if not (paths.models_dir() / "Kim_Vocal_2.onnx").exists():
+        pytest.skip("موديل الفصل مش موجود")
+    from synth import tone
+    sr = 44100
+    voice = tone(330.0, 6.0, sr=sr)
+    music = 0.2 * np.sin(2 * np.pi * 110 * np.arange(len(voice)) / sr).astype(np.float32)
+    mix = np.stack([voice + music, voice + music])
+    v, inst = MdxSeparator(paths.models_dir()).separate(mix)
+    assert v.shape == mix.shape and inst.shape == mix.shape
+    # الموسيقى = الأغنية − الصوت بالظبط (مفيش حاجة بتضيع تحت صوت المطرب)
+    assert np.allclose(v + inst, mix, atol=1e-4)
+
+
+def test_joint_tuning_resolves_quarter_tone_offset():
+    """تسجيل متزحزح +48 سنت: لازم القرار يطلع صح والإزاحة تتعرف من المقام."""
+    from maqam_app.maqam_db import MAQAM_BY_KEY
+    from maqam_app.maqam_detect import joint_tuning_offset
+    rng = np.random.default_rng(3)
+    m = MAQAM_BY_KEY["bayati"]
+    degs = list(m.scale) + [s + 24 for s in m.scale]
+    c, pos = [], 0
+    for i in range(110):
+        if i % 8 == 7:
+            pos = 0 if pos < 5 else 7
+        else:
+            pos = int(np.clip(pos + rng.choice([-1, 1, 1, 2, -2]), 0, 9))
+        k = int((0.8 if i % 8 == 7 else rng.uniform(0.15, 0.5)) / 0.01)
+        c += list(qt_index_to_cents(4 + degs[pos]) + 48 + rng.normal(0, 6, k))
+        if i % 8 == 7:
+            c += [np.nan] * 30
+    c = np.array(c)
+    t = np.arange(len(c)) * 0.01
+    conf = np.where(np.isfinite(c), 0.9, 0.0)
+    off, key, _ = joint_tuning_offset(c, conf, transcribe(t, c, conf), 48.0)
+    assert key == "bayati"
+    assert abs(off - 48) < 6

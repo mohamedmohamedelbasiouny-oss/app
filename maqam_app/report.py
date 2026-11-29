@@ -110,7 +110,7 @@ def build_html(res: AnalysisResult) -> str:
         ("الإيقاع", f"{e(rh.iqa.name_ar)} ({e(rh.meter)}) — {rh.bpm:.0f} BPM — "
                     f"ثقة {rh.confidence * 100:.0f}%"),
         ("مدة الأغنية", _fmt(res.duration)),
-        ("فصل الصوت", "Demucs" if res.separation_method == "demucs" else "HPSS (احتياطي)"),
+        ("فصل الصوت", "MDX-Net (Kim Vocal 2)" if res.separation_method == "mdx" else "HPSS (احتياطي)"),
         ("محرك اللحن", e(res.pitch.engine)),
     ]
     for k, v in rows:

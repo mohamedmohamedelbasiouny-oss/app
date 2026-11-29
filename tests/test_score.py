@@ -49,7 +49,7 @@ def test_pipeline_builds_score_and_piano(tmp_path):
     y = mel + percussion("maqsum", 100, len(mel) / SR)[: len(mel)]
     f = tmp_path / "rast.wav"
     sf.write(f, y, SR)
-    res = analyze_file(f, Settings(use_demucs=False, pitch_engine="crepe-tiny"))
+    res = analyze_file(f, Settings(use_demucs=False, pitch_engine="auto"))
     sc = res.score
     assert sc is not None and sc.svg_pages and len(sc.notes) > 20
     assert all(n.ids for n in sc.notes)

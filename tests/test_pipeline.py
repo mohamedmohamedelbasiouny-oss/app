@@ -30,7 +30,7 @@ def song(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def result(song):
-    return analyze_file(song, Settings(use_demucs=False, pitch_engine="crepe-tiny"))
+    return analyze_file(song, Settings(use_demucs=False, pitch_engine="auto"))
 
 
 def test_pipeline_maqam(result):

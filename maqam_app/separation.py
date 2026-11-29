@@ -1,9 +1,10 @@
-"""المرحلة 2: فصل الصوت — المطرب / الآلات / الإيقاع.
+"""المرحلة 2: فصل الصوت — المطرب / الموسيقى / الإيقاع.
 
-الأساس: Demucs (htdemucs) — بيطلع 4 مسارات: vocals, drums, bass, other.
-  المطرب = vocals، الإيقاع (طبلة/رق) = drums، الآلات = bass + other.
-احتياطي: لو Demucs مش متاح أو فشل، بنستخدم فصل HPSS + REPET-SIM من librosa
-(أقل دقة بس شغال على أي جهاز).
+الأساس: موديل MDX-Net (Kim Vocal 2) بصيغة ONNX — شغال على أي جهاز:
+  كارت شاشة (NVIDIA / AMD / Intel عن طريق DirectML) لو موجود، أو البروسيسور.
+  الموسيقى = الأغنية − صوت المطرب، فكل الآلات اللي تحت صوت المطرب بتفضل موجودة.
+  الإيقاع = الجزء الإيقاعي (HPSS) من الموسيقى.
+احتياطي: لو الموديل مش موجود، فصل HPSS + REPET-SIM من librosa (أقل دقة).
 """
 from __future__ import annotations
 
@@ -36,7 +37,8 @@ class Stems:
     vocals: np.ndarray          # (ch, n)
     instruments: np.ndarray
     drums: np.ndarray
-    method: str                 # "demucs" أو "hpss"
+    method: str                 # "mdx" أو "hpss"
+    device: str = "البروسيسور"
     files: dict[str, Path] = field(default_factory=dict)
 
     def mono(self, name: str) -> np.ndarray:
@@ -44,90 +46,54 @@ class Stems:
         return a.mean(axis=0) if a.ndim == 2 else a
 
 
-def demucs_available() -> bool:
+def mdx_available() -> bool:
     try:
-        import torch  # noqa: F401
-        import demucs.pretrained  # noqa: F401
-        return True
+        import onnxruntime  # noqa: F401
+
+        from . import paths
+        return (paths.models_dir() / "Kim_Vocal_2.onnx").exists()
     except Exception:
         return False
 
 
-def _patch_demucs_progress(progress: ProgressCB | None):
-    """Demucs بيستخدم tqdm للتقدم — بنحوّله لإشارة تقدم في الواجهة."""
-    import demucs.apply as dapply
+def _percussive(y: np.ndarray, sr: int) -> np.ndarray:
+    """الجزء الإيقاعي (طبلة/رق) من الموسيقى — HPSS سريع على كل قناة."""
+    import librosa
 
-    class _TQ:
-        @staticmethod
-        def tqdm(iterable, **kw):
-            items = list(iterable)
-            n = max(len(items), 1)
-            for i, it in enumerate(items):
-                if progress:
-                    progress(i / n, f"فصل الصوت بـ Demucs… {i * 100 // n}%")
-                yield it
-
-    original = dapply.tqdm
-    dapply.tqdm = _TQ
-    return lambda: setattr(dapply, "tqdm", original)
+    out = []
+    for ch in range(y.shape[0]):
+        S = librosa.stft(y[ch], n_fft=2048, hop_length=512)
+        _, P = librosa.decompose.hpss(S, margin=(1.0, 2.0))
+        out.append(librosa.istft(P, hop_length=512, length=y.shape[1]))
+    return np.array(out, dtype=np.float32)
 
 
-def separate_demucs(audio: AudioData, progress: ProgressCB | None = None,
-                    model_name: str = "htdemucs", model=None) -> Stems:
-    import torch
-    from demucs.apply import apply_model
-
-    os.environ["TORCH_HOME"] = str(paths.models_dir())
-    torch.hub.set_dir(str(paths.models_dir() / "hub"))
-    try:
-        torch.set_num_threads(max(1, os.cpu_count() or 1))
-    except Exception:
-        pass
-
-    if model is None:
-        from demucs.pretrained import get_model
-
-        if progress:
-            progress(0.0, "تحميل موديل Demucs…")
-        model = get_model(model_name)
-    model.eval()
+def separate_mdx(audio: AudioData, progress: ProgressCB | None = None,
+                 cancel=None) -> Stems:
+    from . import paths
+    from .engine.separate_mdx import MdxSeparator
 
     y = audio.y
-    if audio.sr != model.samplerate:
+    if audio.sr != 44100:
         import librosa
 
-        y = librosa.resample(y, orig_sr=audio.sr, target_sr=model.samplerate)
+        y = librosa.resample(y, orig_sr=audio.sr, target_sr=44100)
     if y.shape[0] == 1:
         y = np.repeat(y, 2, axis=0)
-    y = y[: model.audio_channels]
-
-    wav = torch.from_numpy(np.ascontiguousarray(y, dtype=np.float32))
-    ref = wav.mean(0)
-    mean, std = ref.mean(), ref.std() + 1e-8
-    wav_n = (wav - mean) / std
-
-    restore = _patch_demucs_progress(progress)
-    try:
-        with torch.no_grad():
-            out = apply_model(model, wav_n[None], device="cpu", shifts=0, split=True,
-                              overlap=0.25, progress=True, num_workers=0)[0]
-    finally:
-        restore()
-    out = out * std + mean
-    out = out.cpu().numpy()
-    names = list(model.sources)
-    get = lambda n: out[names.index(n)] if n in names else np.zeros_like(out[0])  # noqa: E731
-    vocals = get("vocals")
-    drums = get("drums")
-    instruments = get("other") + get("bass")
-    if "guitar" in names:
-        instruments = instruments + get("guitar")
-    if "piano" in names:
-        instruments = instruments + get("piano")
+    sep = MdxSeparator(paths.models_dir())
+    if progress:
+        progress(0.0, f"فصل صوت المطرب على {sep.device}…")
+    vocals, instrumental = sep.separate(
+        y[:2], lambda f, m: progress(0.92 * f, f"{m} ({sep.device})") if progress else None,
+        cancel=cancel)
+    if progress:
+        progress(0.95, "فصل الإيقاع من الموسيقى…")
+    drums = _percussive(instrumental, 44100)
     if progress:
         progress(1.0, "خلص فصل الصوت")
-    return Stems(sr=int(model.samplerate), vocals=vocals, instruments=instruments,
-                 drums=drums, method="demucs")
+    st = Stems(sr=44100, vocals=vocals, instruments=instrumental, drums=drums, method="mdx")
+    st.device = sep.device
+    return st
 
 
 def separate_hpss(audio: AudioData, progress: ProgressCB | None = None) -> Stems:
@@ -178,17 +144,19 @@ def separate_hpss(audio: AudioData, progress: ProgressCB | None = None) -> Stems
                  drums=np.array(chans_p, dtype=np.float32), method="hpss")
 
 
-def separate(audio: AudioData, use_demucs: bool = True,
-             progress: ProgressCB | None = None) -> tuple[Stems, str | None]:
+def separate(audio: AudioData, use_ai: bool = True,
+             progress: ProgressCB | None = None, cancel=None) -> tuple[Stems, str | None]:
     """يرجع (المسارات، رسالة تحذير لو رجعنا للطريقة الاحتياطية)."""
     warning = None
-    if use_demucs and demucs_available():
+    if use_ai and mdx_available():
         try:
-            return separate_demucs(audio, progress), None
-        except Exception as e:  # مثلاً الموديل مش موجود ومافيش إنترنت
-            warning = f"Demucs فشل ({e}) — استخدمت الفصل الاحتياطي HPSS."
-    elif use_demucs:
-        warning = "Demucs مش متثبت — استخدمت الفصل الاحتياطي HPSS."
+            return separate_mdx(audio, progress, cancel), None
+        except InterruptedError:
+            raise
+        except Exception as e:
+            warning = f"فصل الصوت بالذكاء الاصطناعي فشل ({e}) — استخدمت الفصل الاحتياطي."
+    elif use_ai:
+        warning = "موديل فصل الصوت مش موجود — استخدمت الفصل الاحتياطي (أقل دقة)."
     return separate_hpss(audio, progress), warning
 
 

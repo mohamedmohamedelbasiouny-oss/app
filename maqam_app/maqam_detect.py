@@ -121,42 +121,103 @@ def tonic_evidence(notes: list[NoteEvent], phrase_gap: float = 0.25) -> np.ndarr
 
 # ---------------------------------------------------------------- مقارنة المقامات
 
-def _score(m: Maqam, tonic: int, h: np.ndarray, tonic_rel: np.ndarray) -> tuple[float, float]:
-    scale = [(tonic + s) % 24 for s in m.scale]
-    alts = [(tonic + a) % 24 for a in m.alternates]
-    in_scale = h[scale].sum()
-    alt_mass = h[list(set(alts) - set(scale))].sum() if alts else 0.0
-    out = max(0.0, 1.0 - in_scale - alt_mass)
+# ---------------- قوالب "ناعمة" بدقة 10 سنت (مبنية على البحث) ----------------
+# - الدرجات مش نقط على شبكة ثابتة: كل درجة "جرس" (Gaussian) حوالين مكانها.
+# - التلوين المصري: الدرجات الربع تون (السيكا، الأوج، ثانية البياتي...) أوطى شوية من
+#   النص بالظبط (مثلاً ثالثة الراست ≈ 342–345 سنت بدل 350، وثانية البياتي ≈ 140).
+# - الجنس الأساسي والقرار والغماز ليهم وزن أكبر.
+BIN_C = 10                      # سنت لكل خانة
+NB = 1200 // BIN_C              # 120 خانة في الأوكتاف
+NEUTRAL_SHIFT = -8.0            # كام سنت الربع تون المصري أوطى من النص بالظبط
+_TPL_CACHE: dict[str, tuple[np.ndarray, np.ndarray]] = {}
 
-    lower = sorted({(tonic + s) % 24 for s in m.lower_notes()})
-    upper = sorted({(tonic + s) % 24 for s in m.upper_notes()} - set(lower))
-    lower_present = np.mean([min(1.0, h[p] / 0.025) for p in lower])
-    upper_present = np.mean([min(1.0, h[p] / 0.02) for p in upper]) if upper else 1.0
 
-    # الغماز (أساس الجنس الفرعي) عادة نوتة مهمة
-    gh = (tonic + m.ghammaz_pos()) % 24
-    ghammaz_term = min(1.0, h[gh] / 0.08)
+def _circ_gauss(center_c: float, sigma_c: float) -> np.ndarray:
+    pos = np.arange(NB) * BIN_C
+    d = (pos - center_c + 600) % 1200 - 600
+    return np.exp(-0.5 * (d / sigma_c) ** 2)
 
-    score = (in_scale + 0.3 * alt_mass
-             - 2.2 * out
-             + 0.30 * lower_present
-             + 0.08 * upper_present
-             + 0.05 * ghammaz_term
-             + 0.45 * tonic_rel[tonic]
-             + m.prior)
-    return float(score), float(in_scale + alt_mass)
+
+def maqam_template(m: Maqam) -> tuple[np.ndarray, np.ndarray]:
+    """(القالب، قناع "جوه السلم") — نسبة للقرار عند الخانة 0."""
+    if m.key in _TPL_CACHE:
+        return _TPL_CACHE[m.key]
+    lower = {s % 24 for s in m.lower_notes()}
+    gh = m.ghammaz_pos() % 24
+    tpl = np.zeros(NB)
+    inside = np.zeros(NB)
+    degs = [(d % 24, 1.0) for d in m.scale] + [(a % 24, 0.35) for a in m.alternates]
+    for d, base_w in degs:
+        neutral = d % 2 == 1
+        c = d * 50.0 + (NEUTRAL_SHIFT if neutral else 0.0)
+        w = base_w
+        if d == 0:
+            w *= 1.6
+        elif d in lower:
+            w *= 1.25
+        if d == gh:
+            w *= 1.2
+        tpl += w * _circ_gauss(c, 22.0 if neutral else 16.0)
+        inside = np.maximum(inside, _circ_gauss(c, 30.0))
+    tpl /= np.linalg.norm(tpl) + 1e-12
+    _TPL_CACHE[m.key] = (tpl, inside)
+    return tpl, inside
+
+
+def fine_histogram(cents: np.ndarray, weights: np.ndarray | None = None) -> np.ndarray:
+    """توزيع الدرجات بدقة 10 سنت (120 خانة) — الخانة 0 = دو، ومنعّم."""
+    from scipy.ndimage import gaussian_filter1d
+
+    finite = np.isfinite(cents)
+    c = cents[finite]
+    h = np.zeros(NB)
+    if c.size == 0:
+        return h
+    w = np.ones_like(c) if weights is None else np.asarray(weights, dtype=float)[finite]
+    pos = np.mod((c + 900.0) / BIN_C, NB)
+    lo = np.floor(pos).astype(int) % NB
+    fr = pos - np.floor(pos)
+    np.add.at(h, lo, w * (1 - fr))
+    np.add.at(h, (lo + 1) % NB, w * fr)
+    h = gaussian_filter1d(h, 0.8, mode="wrap")
+    s = h.sum()
+    return h / s if s > 0 else h
+
+
+def fine_to_24(hf: np.ndarray) -> np.ndarray:
+    """تجميع الـ 120 خانة لـ 24 درجة (لكل درجة ±25 سنت حواليها)."""
+    out = np.zeros(24)
+    for k in range(24):
+        idx = (np.arange(-2, 3) + k * 5) % NB
+        out[k] = hf[idx].sum()
+    s = out.sum()
+    return out / s if s > 0 else out
+
+
+def _score(m: Maqam, tonic: int, hf: np.ndarray, tonic_rel: np.ndarray) -> tuple[float, float]:
+    """tonic: درجة ربع تون (0..23)، hf: توزيع 120 خانة."""
+    tpl, inside = maqam_template(m)
+    shift = (tonic * 5) % NB
+    T = np.roll(tpl, shift)
+    I = np.roll(inside, shift)
+    cos = float(hf @ T / (np.linalg.norm(hf) + 1e-12))
+    fit = float((hf * I).sum())
+    out = max(0.0, 1.0 - fit)
+    score = cos - 0.9 * out + 0.45 * float(tonic_rel[tonic % 24]) + 0.5 * m.prior
+    return score, fit
 
 
 def rank_maqamat(h: np.ndarray, tonic_probs: np.ndarray,
                  tonic_candidates: int = 8) -> list[MaqamCandidate]:
     tonic_rel = tonic_probs / (tonic_probs.max() + 1e-12)
+    h24 = fine_to_24(h) if len(h) == NB else h
     # بنجرب القرارات الأكتر احتمالاً بس (أسرع وأدق)
     tonics = set(np.argsort(tonic_probs)[::-1][:tonic_candidates].tolist())
-    tonics |= set(np.argsort(h)[::-1][:6].tolist())
+    tonics |= set(np.argsort(h24)[::-1][:6].tolist())
     cands = []
     for m in MAQAMAT:
         for t in tonics:
-            if h[t] < 0.01:
+            if h24[t] < 0.01:
                 continue
             s, fit = _score(m, t, h, tonic_rel)
             cands.append(MaqamCandidate(m, int(t), s, fit))
@@ -165,7 +226,7 @@ def rank_maqamat(h: np.ndarray, tonic_probs: np.ndarray,
         return [MaqamCandidate(m, m.default_tonic, 0.0, 0.0, 1.0)]
     cands.sort(key=lambda c: c.score, reverse=True)
     scores = np.array([c.score for c in cands])
-    p = np.exp((scores - scores.max()) / 0.05)
+    p = np.exp((scores - scores.max()) / 0.04)
     p /= p.sum()
     for c, pi in zip(cands, p):
         c.probability = float(pi)
@@ -176,14 +237,14 @@ def rank_maqamat(h: np.ndarray, tonic_probs: np.ndarray,
 
 def _window_hist(times, cents, conf, t0, t1):
     m = (times >= t0) & (times < t1)
-    return pitch_class_histogram(cents[m], conf[m]), int(np.isfinite(cents[m]).sum())
+    return fine_histogram(cents[m], conf[m]), int(np.isfinite(cents[m]).sum())
 
 
 def detect(times: np.ndarray, cents: np.ndarray, conf: np.ndarray,
            notes: list[NoteEvent], duration: float,
            window: float = 16.0, hop: float = 4.0,
            switch_penalty: float = 0.35) -> MaqamResult:
-    h_global = pitch_class_histogram(cents, conf)
+    h_global = fine_histogram(cents, conf)
     t_global = tonic_evidence(notes)
     ranking = rank_maqamat(h_global, t_global)
     best = ranking[0]
@@ -221,7 +282,7 @@ def detect(times: np.ndarray, cents: np.ndarray, conf: np.ndarray,
     S, W = len(states), len(win_data)
     if W == 0 or S == 0:
         return MaqamResult(best, ranking, [Section(0.0, duration, best, ranking[1:4])],
-                           h_global, t_global)
+                           fine_to_24(h_global), t_global)
 
     from .maqam_db import MAQAM_BY_KEY
 
@@ -283,7 +344,7 @@ def detect(times: np.ndarray, cents: np.ndarray, conf: np.ndarray,
     if len(merged) > 1 and merged[0].duration < 8.0:
         merged[1].start = merged[0].start
         merged.pop(0)
-    return MaqamResult(best, ranking, merged, h_global, t_global)
+    return MaqamResult(best, ranking, merged, fine_to_24(h_global), t_global)
 
 
 def _make_section(t0, t1, state, ctx) -> Section:
@@ -301,3 +362,69 @@ def _make_section(t0, t1, state, ctx) -> Section:
         chosen = MaqamCandidate(MAQAM_BY_KEY[mk], t, 0.0, 0.0, 0.0)
     alts = [c for c in ranking if c is not chosen][:3]
     return Section(float(t0), float(t1), chosen, alts)
+
+
+# ---------------------------------------------------------------- الضبط من المقام نفسه
+
+def tonic_evidence_fine(notes: list[NoteEvent], phrase_gap: float = 0.25) -> np.ndarray:
+    """زي tonic_evidence بس بدقة 10 سنت ومن غير شبكة (للبحث المشترك قبل معرفة الضبط)."""
+    from scipy.ndimage import gaussian_filter1d
+
+    h = np.zeros(NB)
+    clear = [n for n in notes if n.confidence >= 0.35]
+    if not clear:
+        return np.full(NB, 1 / NB)
+    lows = np.array([n.cents for n in clear])
+    lo_thr = np.percentile(lows, 35)
+    for i, n in enumerate(clear):
+        b = int(round((n.cents + 900.0) / BIN_C)) % NB
+        d = min(n.duration, 1.5) * n.confidence
+        nxt = clear[i + 1] if i + 1 < len(clear) else None
+        w = 0.30 * d
+        if nxt is None or (nxt.start - n.end) >= phrase_gap:
+            w += 0.55 * max(d, 0.15) * (2.5 if nxt is None else 1.0)
+        if n.cents <= lo_thr:
+            w += 0.15 * d
+        h[b] += w
+    h = gaussian_filter1d(h, 1.5, mode="wrap")
+    return h / (h.sum() + 1e-12)
+
+
+def joint_tuning_offset(raw_cents: np.ndarray, conf: np.ndarray, raw_notes: list[NoteEvent],
+                        base_offset: float) -> tuple[float, str, float]:
+    """بحث مشترك عن (المقام، القرار) على كل الإزاحات بدقة 10 سنت، من غير ما نفترض الضبط.
+
+    الإزاحة اللي بتطلع = انحراف التسجيل عن 440، والفرع (+50 ولا −50) بيتحدد من المقام
+    بدل التخمين. base_offset (من الطيف/اللحن) بيستخدم للدقة الأعلى من 10 سنت.
+    يرجع (الإزاحة بالسنت، مفتاح المقام الأفضل، هامش الثقة).
+    """
+    hf = fine_histogram(raw_cents, conf)
+    if hf.sum() <= 0:
+        return base_offset, "", 0.0
+    te = tonic_evidence_fine(raw_notes)
+    te_rel = te / (te.max() + 1e-12)
+    hn = hf / (np.linalg.norm(hf) + 1e-12)
+    results = []
+    for m in MAQAMAT:
+        tpl, inside = maqam_template(m)
+        for b in range(NB):
+            T = np.roll(tpl, b)
+            fit = float((hf * np.roll(inside, b)).sum())
+            sc = float(hn @ T) - 0.9 * max(0.0, 1 - fit) + 0.45 * float(te_rel[b]) + 0.5 * m.prior
+            results.append((sc, m, b))
+    results.sort(key=lambda r: r[0], reverse=True)
+    sc, m, b = results[0]
+    tonic_c = b * BIN_C                                   # سنت فوق دو
+    quarter_tonic = m.default_tonic % 2 == 1
+    if quarter_tonic:                                     # سيكاه/هزام/عراق قرارهم ربع تون
+        grid = np.arange(50, 1200, 100)
+    else:
+        grid = np.arange(0, 1200, 100)
+    d = (tonic_c - grid + 600) % 1200 - 600
+    off = float(d[np.argmin(np.abs(d))])                  # −50..+50
+    # دقة أعلى: نستخدم التقدير الطيفي لو قريب من نفس الفرع
+    cand = base_offset + 100 * np.round((off - base_offset) / 100)
+    if abs(cand - off) <= 15:
+        off = float(cand)
+    second = next((r[0] for r in results[1:] if r[1].key != m.key), sc)
+    return off, m.key, float(sc - second)

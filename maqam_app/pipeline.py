@@ -23,8 +23,8 @@ ProgressCB = Callable[[float, str], None]
 
 @dataclass
 class Settings:
-    use_demucs: bool = True
-    pitch_engine: str = "auto"          # auto / crepe / pyin
+    use_demucs: bool = True             # فصل الصوت بالذكاء الاصطناعي (MDX ONNX)
+    pitch_engine: str = "auto"          # auto (FCPE) / pyin
     melody_source: str = "auto"         # auto / vocals / instruments / mix
 
 
@@ -100,17 +100,21 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
 
     # --- فصل الصوت
     t1 = time.time()
-    key = file_hash(path) + ("_d" if settings.use_demucs else "_h")
+    key = file_hash(path) + ("_m" if settings.use_demucs else "_h")
     stems = _load_cached_stems(key)
-    if stems is None or (settings.use_demucs and stems.method != "demucs"):
-        stems, warn = separate(audio, settings.use_demucs, _stage(progress, 0.05, 0.5, cancel))
+    if stems is None or (settings.use_demucs and stems.method != "mdx"):
+        try:
+            stems, warn = separate(audio, settings.use_demucs, _stage(progress, 0.05, 0.75, cancel),
+                                   cancel=cancel)
+        except InterruptedError:
+            raise Cancelled()
         if warn:
             warnings.append(warn)
         out_dir = paths.cache_dir() / f"stems_{key}"
         save_stems(stems, out_dir)
         (out_dir / "method.txt").write_text(stems.method)
     else:
-        _stage(progress, 0.05, 0.5, cancel)(1.0, "فصل الصوت محفوظ من قبل")
+        _stage(progress, 0.05, 0.75, cancel)(1.0, "فصل الصوت محفوظ من قبل")
     timings["separation"] = time.time() - t1
 
     # --- مصدر اللحن
@@ -125,7 +129,7 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
         melody_y = librosa.resample(audio.mono(), orig_sr=audio.sr, target_sr=ANALYSIS_SR)
     elif src_name == "instruments":
         melody_y = to_analysis(stems.instruments)
-    elif stems.method != "demucs":
+    elif stems.method != "mdx":
         # الفصل الاحتياطي بيبوّظ صوت المطرب شوية — الجزء اللحني كله أدق للتتبع
         melody_y = to_analysis(stems.vocals + stems.instruments)
         src_name = "harmonic"
@@ -134,21 +138,30 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
         src_name = "vocals"
 
     t2 = time.time()
-    pt = track(melody_y, ANALYSIS_SR, settings.pitch_engine, _stage(progress, 0.5, 0.82, cancel))
+    pt = track(melody_y, ANALYSIS_SR, settings.pitch_engine, _stage(progress, 0.75, 0.85, cancel))
     voiced_frac = float(np.mean(pt.voiced)) if len(pt.f0) else 0.0
     if settings.melody_source == "auto" and voiced_frac < 0.12:
         warnings.append("الأغنية تقريبًا من غير غُنا — حللت لحن الآلات بدل صوت المطرب.")
         melody_y = to_analysis(stems.instruments)
         src_name = "instruments"
         pt = track(melody_y, ANALYSIS_SR, settings.pitch_engine,
-                   _stage(progress, 0.6, 0.82, cancel))
+                   _stage(progress, 0.8, 0.85, cancel))
     timings["pitch"] = time.time() - t2
 
     # --- الضبط + النوتات + المقامات
-    p = _stage(progress, 0.82, 0.9, cancel)
+    p = _stage(progress, 0.85, 0.9, cancel)
     p(0.0, "اكتشاف ضبط التسجيل (لا = 440؟)…")
     mix_a = librosa.resample(audio.mono(), orig_sr=audio.sr, target_sr=ANALYSIS_SR)
-    tuning = robust_tuning(pt, [(melody_y, ANALYSIS_SR), (mix_a, ANALYSIS_SR)])
+    base = robust_tuning(pt, [(melody_y, ANALYSIS_SR), (mix_a, ANALYSIS_SR)])
+    # الضبط النهائي بيتحدد مع المقام (بحث مشترك) بدل التخمين قبل التحليل
+    from .maqam_detect import joint_tuning_offset
+    from .notes import A4_HZ, hz_to_cents
+
+    raw = hz_to_cents(pt.f0)
+    raw_notes = transcribe(pt.times, raw, pt.confidence)
+    off, _mk, _margin = joint_tuning_offset(raw, pt.confidence, raw_notes, base.offset_cents)
+    tuning = TuningInfo(offset_cents=off, reference_hz=float(A4_HZ * 2 ** (off / 1200)),
+                        reliability=base.reliability)
     cents = corrected_cents(pt, tuning)
     p(0.3, "كتابة النوتات…")
     notes = transcribe(pt.times, cents, pt.confidence)
