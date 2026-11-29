@@ -148,7 +148,7 @@ def _circ_gauss(center_c: float, sigma_c: float) -> np.ndarray:
     return np.exp(-0.5 * (d / sigma_c) ** 2)
 
 
-LEARNED_W = 0.4                 # نسبة القالب المتعلّم من تسجيلات حقيقية (0 = نظري بس)
+LEARNED_W = 0.15                # نسبة القالب المتعلّم (0.4 بوّظ البياتي الصناعي، و0 بوّظ الحسيني؛ الدقة على الأغاني مش بتتغير)
 _LEARNED: dict[str, np.ndarray] | None = None
 
 
