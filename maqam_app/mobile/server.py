@@ -193,7 +193,8 @@ class MobileServer:
 
         d = self.get_settings()
         return Settings(use_demucs=bool(d.get("use_ai", True)),
-                        sep_model="fast" if d.get("sep_model") == "fast" else "best",
+                        sep_model=d.get("sep_model") if d.get("sep_model") in ("fast", "max")
+                        else "best",
                         pitch_engine=str(d.get("pitch_engine", "auto")),
                         melody_source=str(d.get("melody_source", "auto")))
 
@@ -228,41 +229,61 @@ class MobileServer:
                        "lead_strings": "اللحن - وتريات", "lead_accordion": "اللحن - أكورديون",
                        "band_strings": "الموسيقى - وتريات", "mix": "الأغنية الأصلية"}
 
-    # ------------------------------------------------------------ خلط اللحن مع الخلفية
-    LEAD_KEYS = {"piano": "lead_piano", "strings": "lead_strings", "accordion": "lead_accordion"}
-    BG_KEYS = {"mix": "mix", "instruments": "instruments", "vocals": "vocals", "drums": "drums",
-               "band": "band_strings"}
-    BG_GAIN = {"mix": 0.55, "instruments": 0.5, "vocals": 0.6, "drums": 0.55, "band": 0.5}
-    _combo_lock = threading.Lock()
+    # ------------------------------------------------------------ ملفات الصوت للمشغّل
+    RAW_KEYS = ("mix", "instruments", "vocals", "drums", "band_strings",
+                "lead_piano", "lead_strings", "lead_accordion")
+    _tempo_lock = threading.Lock()
 
-    def combo_source(self, lead: str, bg: str) -> Path | None:
-        """اللحن (بيانو/وتريات/أكورديون) فوق خلفية (الأغنية/الموسيقى/...) — ملف واحد بيتعمل
-        مرة واحدة ويتحفظ، فالتبديل بعد كده فوري."""
-        from ..melody_synth import mix_tracks
+    def raw_audio(self, name: str, rate: float = 1.0, want_hq: bool = False):
+        """(ملف المسار WAV, جودة) — لو السرعة مش 1: نسخة بنفس الطبقة.
 
+        أول مرة: نسخة سريعة (atempo، أقل من ثانية) عشان التبديل يبقى فوري، وفي نفس الوقت
+        النسخة العالية الجودة (rubberband) بتتعمل في الخلفية وبتتحفظ للمرات الجاية.
+        want_hq: المشغل بيسأل هل النسخة العالية جهزت (لو لأ بيرجع None).
+        """
         with self.lock:
             res = self.result
-        if res is None:
-            return None
-        lk = self.LEAD_KEYS.get(lead)
-        bk = self.BG_KEYS.get(bg)
-        lp = res.playback.get(lk) if lk else None
-        bp = res.playback.get(bk) if bk else None
-        if lp and not Path(lp).exists():
-            lp = None
-        if bp and not Path(bp).exists():
-            bp = None
-        if lp is None and bp is None:
-            return None
-        if lp is None or bp is None:
-            return Path(lp or bp)
-        key = f"combo_{lead}_{bg}"
-        out = Path(lp).parent / f"{key}.wav"
-        with self._combo_lock:
-            if not (out.exists() and out.stat().st_mtime >= Path(lp).stat().st_mtime):
-                mix_tracks([(Path(bp), self.BG_GAIN.get(bg, 0.5)), (Path(lp), 0.85)], out)
-        res.playback[key] = out
-        return out
+        if res is None or name not in self.RAW_KEYS:
+            return None, ""
+        src = res.playback.get(name)
+        if not src or not Path(src).exists():
+            return None, ""
+        src = Path(src)
+        if abs(rate - 1.0) < 1e-3:
+            return src, "hq"
+        from ..tempo import stretch_file
+        base = paths.cache_dir() / f"tempo_{src.parent.name}_{src.stem}_{int(round(rate * 100))}"
+        hq, fast = base.with_suffix(".hq.wav"), base.with_suffix(".fast.wav")
+        fresh = lambda f: f.exists() and f.stat().st_mtime >= src.stat().st_mtime  # noqa: E731
+        if fresh(hq):
+            return hq, "hq"
+        self._start_hq(src, hq, rate)
+        if want_hq:
+            return None, "pending"
+        with self._tempo_lock:
+            if not fresh(fast):
+                stretch_file(src, fast, rate, hq=False)
+        return fast, "fast"
+
+    _hq_jobs: set = set()
+
+    def _start_hq(self, src: Path, out: Path, rate: float):
+        from ..tempo import stretch_file
+        key = str(out)
+        with self._tempo_lock:
+            if key in self._hq_jobs:
+                return
+            self._hq_jobs.add(key)
+
+        def run():
+            try:
+                stretch_file(src, out, rate, hq=True)
+            except Exception:
+                pass
+            finally:
+                with self._tempo_lock:
+                    self._hq_jobs.discard(key)
+        threading.Thread(target=run, daemon=True).start()
 
     def _save_stems(self, res, folder: Path, fmt: str) -> dict:
         """كل المسارات (المطرب، الموسيقى، الإيقاع، البيانو…) في فولدر واحد — WAV أو MP3."""
@@ -426,40 +447,6 @@ class MobileServer:
             with self.lock:
                 self.job.update(state="error", error=str(e).split("\n\n")[0])
 
-    # ------------------------------------------------------------ الصوت (AAC للآيفون)
-    _audio_lock = threading.Lock()
-
-    def _prepare_audio(self, res, stem: str, src: Path | None = None) -> Path | None:
-        """Safari على الآيفون بيشغّل WAV، بس AAC أصغر بكتير على الواي فاي."""
-        src = src or res.playback.get(stem)
-        if not src or not Path(src).exists():
-            return None
-        out = paths.cache_dir() / f"m_{Path(src).parent.name}_{Path(src).stem}.m4a"
-        with self._audio_lock:   # عشان طلبين في نفس الوقت ما يحوّلوش نفس الملف
-            if out.exists() and out.stat().st_size > 1000 and \
-                    out.stat().st_mtime >= Path(src).stat().st_mtime:
-                return out
-            ff = paths.ffmpeg_exe()
-            if not ff:
-                return Path(src)
-            tmp = out.with_name(out.stem + f".{threading.get_ident()}.tmp.m4a")
-            r = subprocess.run([ff, "-y", "-nostdin", "-loglevel", "error", "-i", str(src),
-                                "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
-                                str(tmp)], capture_output=True, creationflags=_creation_flags())
-            if r.returncode != 0 or not tmp.exists():
-                tmp.unlink(missing_ok=True)
-                return Path(src)
-            tmp.replace(out)
-            return out
-
-    def audio_file(self, lead: str, bg: str, aac: bool) -> Path | None:
-        src = self.combo_source(lead, bg)
-        if src is None or not aac:
-            return src
-        with self.lock:
-            res = self.result
-        return self._prepare_audio(res, src.stem, src) if res is not None else src
-
 
 # ====================================================================== HTTP
 
@@ -527,7 +514,8 @@ def _make_handler(srv: MobileServer):
                 raise ValueError("الملف كبير أوي")
             return self.rfile.read(n) if n else b""
 
-        def _send_file(self, path: Path, ctype: str | None = None, download: str | None = None):
+        def _send_file(self, path: Path, ctype: str | None = None, download: str | None = None,
+                       headers: dict | None = None):
             size = path.stat().st_size
             ctype = ctype or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
             start, end = 0, size - 1
@@ -555,6 +543,8 @@ def _make_handler(srv: MobileServer):
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(length))
             self.send_header("Cache-Control", "no-cache")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             if code == 206:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             if download:
@@ -640,12 +630,14 @@ def _make_handler(srv: MobileServer):
                 if data is None:
                     return self._json({"error": "no result"}, 404)
                 return self._send(200, data, "application/json; charset=utf-8")
-            if p == "/api/score/strip.svg":
+            if p == "/api/score/lines.svg":
+                # كل سطور التمرين في رد واحد (مفصولة بتعليق) — طلب واحد بدل عشرات
                 with srv.lock:
                     sc = getattr(srv.result, "score", None) if srv.result is not None else None
-                if sc is None or not getattr(sc, "strip_svg", ""):
+                if sc is None or not getattr(sc, "line_svgs", None):
                     return self._json({"error": "no score"}, 404)
-                return self._send(200, sc.strip_svg.encode("utf-8"), "image/svg+xml")
+                return self._send(200, "\n<!--LINE-->\n".join(sc.line_svgs).encode("utf-8"),
+                                  "image/svg+xml")
             m = re.fullmatch(r"/api/score/(\d+)\.svg", p)
             if m:
                 with srv.lock:
@@ -654,16 +646,19 @@ def _make_handler(srv: MobileServer):
                 if sc is None or not (0 <= k < len(sc.svg_pages)):
                     return self._json({"error": "no score"}, 404)
                 return self._send(200, sc.svg_pages[k].encode("utf-8"), "image/svg+xml")
-            m = re.fullmatch(r"/api/audio/(none|piano|strings|accordion)__"
-                             r"(none|mix|instruments|vocals|drums|band)\.m4a", p)
+            m = re.fullmatch(r"/api/audio/raw/([a-z_]+)\.wav", p)
             if m:
-                # على نفس الجهاز: WAV على طول من غير أي تحويل — التبديل فوري
-                local = self.client_address[0] in ("127.0.0.1", "::1") and "aac" not in self._query()
-                f = srv.audio_file(m.group(1), m.group(2), aac=not local)
+                try:
+                    rate = float(self._query().get("r", ["1"])[0])
+                except (ValueError, TypeError):
+                    rate = 1.0
+                if not 0.25 <= rate <= 2.0:
+                    return self._json({"error": "bad rate"}, 400)
+                want_hq = "hq" in self._query()
+                f, q = srv.raw_audio(m.group(1), rate, want_hq)
                 if not f:
-                    return self._json({"error": "no audio"}, 404)
-                ctype = "audio/mp4" if f.suffix == ".m4a" else "audio/wav"
-                return self._send_file(f, ctype)
+                    return self._json({"pending": q == "pending"}, 202 if q == "pending" else 404)
+                return self._send_file(f, "audio/wav", headers={"X-Quality": q})
             if p == "/api/export/melody.mid":
                 return self._export_midi()
             if p == "/api/settings":

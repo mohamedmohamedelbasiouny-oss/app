@@ -151,23 +151,42 @@ def test_mdx_separation_engine_matches_shapes():
 
 
 def test_roformer_separation_engine():
-    """الموديل الأساسي (MelBand RoFormer): الشكل سليم، السكوت بيفضل سكوت، والمجموع = الأغنية."""
+    """موديلات الفصل (RoFormer): الشكل سليم، السكوت بيفضل سكوت، والمجموع = الأغنية — وكمان الاتنين مع بعض."""
     from maqam_app import paths
-    from maqam_app.engine.separate_roformer import RoformerSeparator, model_files
-    from maqam_app.separation import ai_method
-    if model_files(paths.models_dir()) is None:
+    from maqam_app.engine.separate_roformer import FT2, REVIVE, RoformerSeparator, best_single, model_files
+    from maqam_app.separation import ai_method, roformer_names
+    one = best_single(paths.models_dir())
+    if one is None:
         pytest.skip("موديل RoFormer مش موجود")
     assert ai_method("best") == "roformer" and ai_method("fast") == "mdx"
     from synth import tone
     sr = 44100
-    voice = tone(330.0, 10.0, sr=sr)
+    voice = tone(330.0, 12.0, sr=sr)
     music = 0.2 * np.sin(2 * np.pi * 110 * np.arange(len(voice)) / sr).astype(np.float32)
     mix = np.stack([voice + music, voice + music])
     mix[:, : sr] = 0.0                                   # ثانية سكوت في الأول
-    v, inst = RoformerSeparator(paths.models_dir()).separate(mix)
-    assert v.shape == mix.shape and np.isfinite(v).all()
-    assert np.allclose(v + inst, mix, atol=1e-4)
-    assert np.abs(v[:, : sr // 2]).max() < 1e-3
+    names_list = [[one]]
+    if model_files(paths.models_dir(), FT2) and model_files(paths.models_dir(), REVIVE):
+        assert roformer_names("max") == [FT2, REVIVE]
+        names_list.append([FT2, REVIVE])
+    for names in names_list:
+        v, inst = RoformerSeparator(paths.models_dir(), names=names).separate(mix)
+        assert v.shape == mix.shape and np.isfinite(v).all()
+        assert np.allclose(v + inst, mix, atol=1e-4)
+        assert np.abs(v[:, : sr // 2]).max() < 1e-3
+
+
+def test_rmvpe_known_tones():
+    from maqam_app.engine import pitch_rmvpe
+    if not pitch_rmvpe.available():
+        pytest.skip("RMVPE مش موجود")
+    sr = 16000
+    t = np.arange(sr * 2) / sr
+    m = pitch_rmvpe.Rmvpe()
+    for hz in (110.0, 261.63, 440.0, 698.46):
+        y = (0.3 * np.sin(2 * np.pi * hz * t) + 0.1 * np.sin(4 * np.pi * hz * t)).astype(np.float32)
+        _, f0, _ = m.track(y, sr)
+        assert abs(1200 * np.log2(np.nanmedian(f0[20:-20]) / hz)) < 10
 
 
 def test_joint_tuning_resolves_quarter_tone_offset():

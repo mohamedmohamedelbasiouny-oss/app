@@ -9,7 +9,7 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 200
     env:
       PYTHONUTF8: "1"
       QT_QPA_PLATFORM: offscreen
@@ -23,28 +23,38 @@ jobs:
       - name: Install requirements
         run: python -m pip install --upgrade pip && pip install -r requirements.txt pyinstaller pytest pillow
 
-      # موديل فصل الصوت MelBand RoFormer: بنحوّله لـ ONNX (int8) مرة واحدة ونحفظه في الكاش
-      - name: Cache RoFormer ONNX
+      # موديلات فصل الصوت (Kim FT2 Bleedless + Revive 2) والتقاط النغمة (RMVPE): بنحوّلهم لـ ONNX
+      # مرة واحدة ونحفظهم في الكاش
+      - name: Cache exported models
         id: rofcache
         uses: actions/cache@v4
         with:
           path: packaging/models_rof
-          key: roformer-int8-${{ hashFiles('tools/export_roformer.py', 'tools/roformer/**') }}
+          key: models-v3-${{ hashFiles('tools/export_roformer.py', 'tools/roformer/**', 'tools/export_rmvpe.py', 'tools/rmvpe/**') }}
 
-      - name: Export RoFormer to ONNX (separate venv, CPU torch)
+      - name: Export models to ONNX (separate venv, CPU torch)
         if: steps.rofcache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
+          $ProgressPreference = 'SilentlyContinue'   # من غيرها التحميل الكبير بيبقى بطيء جدًا
           python -m venv exportenv
           exportenv\Scripts\python -m pip install --upgrade pip
           exportenv\Scripts\pip install torch --index-url https://download.pytorch.org/whl/cpu
           exportenv\Scripts\pip install "einops==0.8.2" "beartype==0.18.5" "rotary-embedding-torch==0.6.5" librosa onnx onnxruntime pyyaml packaging
           New-Item -ItemType Directory -Force -Path rof_src | Out-Null
           $B = "https://github.com/nomadkaraoke/python-audio-separator/releases/download/model-configs"
-          Invoke-WebRequest "$B/vocals_mel_band_roformer.yaml" -OutFile rof_src\vocals_mel_band_roformer.yaml
-          Invoke-WebRequest "$B/vocals_mel_band_roformer.ckpt" -OutFile rof_src\vocals_mel_band_roformer.ckpt
-          exportenv\Scripts\python -I tools\export_roformer.py rof_src packaging\models_rof --int8
-          if ($LASTEXITCODE -ne 0) { throw "RoFormer export failed" }
+          foreach ($f in @("mel_band_roformer_kim_ft2_bleedless_unwa.ckpt", "config_mel_band_roformer_kim_ft_unwa.yaml",
+                           "bs_roformer_vocals_revive_v2_unwa.ckpt", "config_bs_roformer_vocals_revive_unwa.yaml")) {
+            Invoke-WebRequest "$B/$f" -OutFile "rof_src\$f"
+          }
+          Invoke-WebRequest "https://github.com/yxlllc/RMVPE/releases/download/230917/rmvpe.zip" -OutFile rof_src\rmvpe.zip
+          Expand-Archive rof_src\rmvpe.zip -DestinationPath rof_src\rmvpe -Force
+          exportenv\Scripts\python -I tools\export_roformer.py rof_src\mel_band_roformer_kim_ft2_bleedless_unwa.ckpt rof_src\config_mel_band_roformer_kim_ft_unwa.yaml packaging\models_rof vocals_ft2_bleedless --arch mel --int8
+          if ($LASTEXITCODE -ne 0) { throw "FT2 export failed" }
+          exportenv\Scripts\python -I tools\export_roformer.py rof_src\bs_roformer_vocals_revive_v2_unwa.ckpt rof_src\config_bs_roformer_vocals_revive_unwa.yaml packaging\models_rof vocals_revive2 --arch bs --int8
+          if ($LASTEXITCODE -ne 0) { throw "Revive 2 export failed" }
+          exportenv\Scripts\python -I tools\export_rmvpe.py rof_src\rmvpe\model.pt packaging\models_rof
+          if ($LASTEXITCODE -ne 0) { throw "RMVPE export failed" }
           Get-ChildItem packaging\models_rof
 
       - name: Prepare ONNX models + ffmpeg + deno
@@ -56,7 +66,7 @@ jobs:
       - name: Build exe (PyInstaller)
         run: pyinstaller packaging/maqam.spec --noconfirm --distpath dist --workpath build
 
-      - name: Self-test the built exe (RoFormer separation + FCPE + score + worker)
+      - name: Self-test the built exe (separation + pitch + score + voices + worker)
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "dist\MMB-piano\MMB-piano.exe" -ArgumentList "--selftest","selftest.json" -Wait -PassThru

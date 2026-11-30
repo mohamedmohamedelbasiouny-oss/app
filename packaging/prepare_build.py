@@ -1,6 +1,7 @@
 """تجهيز الملفات اللي بتتحط جوه البرنامج قبل PyInstaller:
-- موديل فصل الصوت الأساسي MelBand RoFormer (int8 ONNX، من packaging/models_rof —
-  بيتعمل بـ tools/export_roformer.py في GitHub Actions)
+- موديلات فصل الصوت RoFormer (int8 ONNX، من packaging/models_rof — بتتعمل بـ
+  tools/export_roformer.py في GitHub Actions): Kim FT2 Bleedless (الأساسي) + Revive 2 (أقصى دقة)
+- موديل التقاط النغمة RMVPE (ONNX، tools/export_rmvpe.py)
 - الموديل الأسرع Kim_Vocal_2.onnx (MDX-Net) في packaging/models
 - موديل اللحن FCPE (ONNX، متحوّل من torchfcpe ومحفوظ في packaging/models_src)
 - ffmpeg و deno في packaging/bin
@@ -46,13 +47,20 @@ def main() -> None:
     print("fcpe ok, median f0:", float(np.nanmedian(f0)))
     v, i = MdxSeparator(models).separate(np.zeros((2, 44100 * 3), np.float32))
     print("mdx ok", v.shape)
-    from maqam_app.engine.separate_roformer import RoformerSeparator, model_files
+    from maqam_app.engine.separate_roformer import FT2, REVIVE, RoformerSeparator, model_files
 
-    if model_files(models) is None:
-        raise SystemExit("RoFormer model missing (packaging/models_rof)")
-    v, i = RoformerSeparator(models).separate(
-        (0.1 * np.random.default_rng(0).standard_normal((2, 44100 * 3))).astype(np.float32))
-    print("roformer ok", v.shape)
+    for name in (FT2, REVIVE):
+        if model_files(models, name) is None:
+            raise SystemExit(f"RoFormer model missing: {name} (packaging/models_rof)")
+    noise = (0.1 * np.random.default_rng(0).standard_normal((2, 44100 * 3))).astype(np.float32)
+    v, i = RoformerSeparator(models, names=[FT2, REVIVE]).separate(noise)
+    print("roformer ensemble ok", v.shape)
+    from maqam_app.engine import pitch_rmvpe
+
+    if not pitch_rmvpe.available():
+        raise SystemExit("RMVPE model missing (packaging/models_rof/rmvpe.onnx)")
+    t, f0, c = pitch_rmvpe.Rmvpe().track(np.sin(2 * np.pi * 220 * np.arange(32000) / 16000), 16000)
+    print("rmvpe ok, median f0:", float(np.nanmedian(f0)))
 
     bindir = HERE / "bin"
     bindir.mkdir(exist_ok=True)

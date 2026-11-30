@@ -31,8 +31,8 @@
 | تحلل ملف | **فتح ملف** أو اسحب الملف على البرنامج |
 | تحلل من يوتيوب | الصق اللينك فوق واضغط **حلّل اللينك** |
 | تسمع من مكان معين | دوس على أي نوتة في المدرج، أو على أي مقطع في لوحة المقامات |
-| تختار اللي تسمعه | تحت في المشغل: **اللحن** (بيانو / وتريات / أكورديون / بدون) و**تحته** (الأغنية كاملة، الموسيقى من غير المطرب، **الموسيقى بالوتريات**، المطرب بس، الإيقاع بس، ولا حاجة) |
-| تتمرن على مهل | غيّر **السرعة** (×0.5، ×0.75 …) — الطبقة مش بتتغير |
+| تختار اللي تسمعه | تحت في المشغل: **اللحن** (بيانو / وتريات / أكورديون / بدون) و**تحته** (الأغنية كاملة، الموسيقى من غير المطرب، **الموسيقى بالوتريات**، المطرب بس، الإيقاع بس، ولا حاجة) — **التبديل فوري** من غير ما الصوت يقف (كل المسارات بتتحمّل في الذاكرة مرة واحدة) |
+| تتمرن على مهل | غيّر **السرعة** (×0.5، ×0.75 …) — الطبقة مش بتتغير (Rubber Band؛ أول مرة نسخة سريعة والأنضف بتتبدّل لوحدها بعد ثواني) |
 | تعيد جزء | **A** في أول الجزء و **B** في آخره، والجزء يتكرر |
 | تكبّر/تصغّر اللوحات | اسحب الفاصل اللي بين اللوحات، وزرار اللوحة فوق بيخفي/يظهر لوحة التحليل |
 | تشوف قدام في النوتة | اسحب النوتة بالماوس أو بالعجلة — ولما تشغّل بترجع تمشي لوحدها |
@@ -88,8 +88,8 @@
 | المرحلة | الملف | الطريقة |
 |---|---|---|
 | تحميل الصوت | `maqam_app/audio_io.py`, `youtube.py` | ffmpeg لأي صيغة، yt-dlp لليوتيوب |
-| فصل الصوت | `maqam_app/separation.py`, `engine/separate_roformer.py`, `engine/separate_mdx.py` | MelBand RoFormer (Kim، أدق موديل مجاني — int8 ONNX) والأسرع MDX-Net (Kim Vocal 2) — الموسيقى = الأغنية − المطرب |
-| اللحن | `maqam_app/pitch.py`, `engine/pitch_fcpe.py`, `engine/pitch_swift.py` | **FCPE + SwiftF0 مع بعض**: النغمة بتتاخد لما الاتنين يتفقوا (بيشيل الآلات اللي بتهرب في صوت المطرب)، وتصحيح الأوكتاف (احتياطي: pYIN) |
+| فصل الصوت | `maqam_app/separation.py`, `engine/separate_roformer.py`, `engine/separate_mdx.py` | **دقيق** (الافتراضي): Kim MelBand FT2 Bleedless — أقل تسريب آلات في صوت المطرب. **أقصى دقة**: FT2 + BS-RoFormer Revive 2 مع بعض (min-spec). **سريع**: MDX-Net. كلهم int8 ONNX — الموسيقى = الأغنية − المطرب |
+| اللحن | `maqam_app/pitch.py`, `engine/pitch_fcpe.py`, `engine/pitch_rmvpe.py`, `engine/pitch_swift.py` | **تصويت بين 3 محركات: FCPE + RMVPE + SwiftF0** — النغمة بتتاخد لما اتنين على الأقل يتفقوا (بيشيل الآلات اللي بتهرب في صوت المطرب)، وتصحيح الأوكتاف (احتياطي: pYIN) |
 | الضبط والربع تون | `maqam_app/tuning.py`, `maqam_detect.py` | انحراف التسجيل عن 440 بيتحدد مع القرار والمقام مع بعض |
 | المقامات والتحويلات | `maqam_app/maqam_detect.py`, `maqam_db.py`, `data/learned_templates.npz` | توزيع بدقة 10 سنت + قوالب نظرية وقوالب متعلّمة من تسجيلات حقيقية + Viterbi |
 | النوتات | `maqam_app/transcribe.py`, `notes.py` | تقطيع النوتات + درجة ثقة |
@@ -105,7 +105,7 @@
 ```bash
 python -m venv venv && venv\Scripts\activate
 pip install -r requirements.txt pytest
-python packaging/prepare_build.py   # بينزّل موديل فصل الصوت + ffmpeg
+python packaging/prepare_build.py   # بيجهّز الموديلات + ffmpeg (موديلات RoFormer و RMVPE بتتحوّل بـ tools/)
 python main.py                      # تشغيل البرنامج
 python -m pytest -q tests           # الاختبارات
 python main.py --selftest           # فحص ذاتي
@@ -114,14 +114,14 @@ python main.py --selftest           # فحص ذاتي
 **بناء الـ Setup:** تلقائي على GitHub Actions (`.github/workflows/build-windows.yml`):
 اختبارات ← PyInstaller ← فحص ذاتي للـ exe ← Inno Setup.
 
-أدوات التطوير في `tools/`: `export_roformer.py` (تحويل موديل RoFormer لـ ONNX int8 — بيشتغل لوحده في GitHub Actions)، `tune_maqam.py` (تقييم دقة المقامات على أغاني معروفة)
+أدوات التطوير في `tools/`: `export_roformer.py` (تحويل موديلات RoFormer لـ ONNX int8)، `export_rmvpe.py` (تحويل RMVPE لـ ONNX — الاتنين بيشتغلوا لوحدهم في GitHub Actions)، `tune_maqam.py` (تقييم دقة المقامات على أغاني معروفة)
 و `learn_templates.py` (تعلّم القوالب من بيانات MaqamNet العامة — بيقرا ملفات أرقام بس).
 
 ## لو حصلت مشكلة
 - الأخطاء بتتسجل في `%LOCALAPPDATA%\MaqamAnalyzer\errors.log` — ابعته مع ملاحظاتك.
 - لو تحميل يوتيوب وقف، غالبًا يوتيوب غيّر حاجة: نسخة جديدة بـ yt-dlp أحدث بتحلها.
 
-**رخص الموديلات المجانية:** MelBand RoFormer (Kim) و FCPE و SwiftF0 (MIT)، Basic Pitch (Apache 2.0 — Spotify)،
-MDX-Net (UVR). ملفات الرخص جوه `maqam_app/data/` و `tools/roformer/`.
+**الموديلات (للاستخدام الشخصي والدراسة):** Kim MelBand FT2 Bleedless و BS-RoFormer Revive 2 (unwa)، RMVPE (yxlllc / RVC — MIT)،
+FCPE و SwiftF0 (MIT)، Basic Pitch (Apache 2.0 — Spotify)، MDX-Net (UVR). ملفات الرخص جوه `maqam_app/data/` و `tools/roformer/`.
 
 > للاستخدام الشخصي فقط.

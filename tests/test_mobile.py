@@ -34,6 +34,16 @@ def _req(srv, path, data=None, headers=None, token=True, method=None):
     return urllib.request.urlopen(r, timeout=120)
 
 
+def _req_status(srv, path):
+    try:
+        return _req(srv, path, headers={"Range": "bytes=0-1"}).status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+_req_status_full = _req_status
+
+
 def test_requires_token(server):
     with pytest.raises(urllib.error.HTTPError) as e:
         _req(server, "/api/state", token=False)
@@ -77,22 +87,44 @@ def test_upload_analyze_and_result(server, tmp_path):
     assert set(res["leads"]) == {"piano", "strings", "accordion"}
 
 
-def test_audio_local_is_instant_wav(server):
-    r = _req(server, "/api/audio/none__vocals.m4a", headers={"Range": "bytes=0-11"})
-    assert r.status == 206 and r.headers["Content-Type"] == "audio/wav"
-    assert r.read()[:4] == b"RIFF"
-
-
-def test_audio_combo_lead_over_song(server):
-    """اللحن بالوتريات فوق الأغنية: بيتعمل مرة ويتحفظ، والمرة التانية فورية."""
-    import time
-    for lead in ("piano", "strings", "accordion"):
-        r = _req(server, f"/api/audio/{lead}__mix.m4a", headers={"Range": "bytes=0-11"})
+def test_raw_stems_for_player(server):
+    """المشغّل بيحمّل كل مسار WAV لوحده (مرة واحدة) — اللحن بالأصوات التلاتة + المسارات."""
+    for name in ("mix", "vocals", "instruments", "lead_piano", "lead_strings", "lead_accordion"):
+        r = _req(server, f"/api/audio/raw/{name}.wav", headers={"Range": "bytes=0-11"})
         assert r.status == 206 and r.headers["Content-Type"] == "audio/wav"
-    t = time.time()
-    _req(server, "/api/audio/strings__mix.m4a", headers={"Range": "bytes=0-11"})
-    assert time.time() - t < 1.0
-    assert _req(server, "/api/audio/accordion__none.m4a", headers={"Range": "bytes=0-11"}).status == 206
+        assert r.read()[:4] == b"RIFF"
+    assert _req_status(server, "/api/audio/raw/../../etc.wav") in (403, 404)
+    assert _req_status(server, "/api/audio/raw/notastem.wav") == 404
+
+
+def test_tempo_versions_same_pitch(server):
+    """السرعة الأبطأ: نسخة سريعة على طول، والنسخة الأنضف بتجهز في الخلفية."""
+    import time
+
+    import numpy as np
+    import soundfile as sf
+    import io
+    r = _req(server, "/api/audio/raw/lead_piano.wav?r=0.75")
+    assert r.headers["X-Quality"] in ("fast", "hq")
+    slow = r.read()
+    full = _req(server, "/api/audio/raw/lead_piano.wav").read()
+    a, sr = sf.read(io.BytesIO(full))
+    b, _ = sf.read(io.BytesIO(slow))
+    assert abs(len(b) / len(a) - 1 / 0.75) < 0.02
+    # الطبقة ما اتغيرتش: أقوى تردد في الطيف تقريبًا هو هو
+    mono = lambda x: x.mean(axis=-1) if x.ndim > 1 else x  # noqa: E731
+    a, b = mono(a), mono(b)
+    # نفس الجزء من الأغنية (3 ثواني أصلية = 4 ثواني بعد التبطيء) → أقوى تردد بالهرتز هو هو
+    pa, pb = a[: sr * 3], b[: sr * 4]
+    ha = np.argmax(np.abs(np.fft.rfft(pa))) * sr / len(pa)
+    hb = np.argmax(np.abs(np.fft.rfft(pb))) * sr / len(pb)
+    assert abs(1200 * np.log2(hb / ha)) < 30
+    for _ in range(60):
+        rr = _req_status_full(server, "/api/audio/raw/lead_piano.wav?r=0.75&hq=1")
+        if rr == 200 or rr == 206:
+            break
+        time.sleep(1)
+    assert rr in (200, 206)
 
 
 def test_save_all_stems(server, tmp_path):
@@ -105,15 +137,14 @@ def test_save_all_stems(server, tmp_path):
         assert "صوت المطرب" + ext in names and "الموسيقى من غير المطرب" + ext in names
 
 
-def test_audio_range_for_safari(server):
-    full = _req(server, "/api/audio/none__mix.m4a?aac=1")
+def test_audio_range_requests(server):
+    full = _req(server, "/api/audio/raw/mix.wav")
     assert full.status == 200 and full.headers["Accept-Ranges"] == "bytes"
     data = full.read()
-    assert full.headers["Content-Type"] == "audio/mp4" and len(data) > 10_000
-    part = _req(server, "/api/audio/none__mix.m4a?aac=1", headers={"Range": "bytes=0-1"})
+    part = _req(server, "/api/audio/raw/mix.wav", headers={"Range": "bytes=0-1"})
     assert part.status == 206 and part.read() == data[:2]
     assert part.headers["Content-Range"] == f"bytes 0-1/{len(data)}"
-    tail = _req(server, "/api/audio/none__mix.m4a?aac=1", headers={"Range": "bytes=100-"})
+    tail = _req(server, "/api/audio/raw/mix.wav", headers={"Range": "bytes=100-"})
     assert tail.read() == data[100:]
 
 

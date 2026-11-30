@@ -47,7 +47,7 @@ class Score:
     offset_s: float                 # بداية الشبكة
     key_sig: str
     mei: str = ""
-    strip_svg: str = ""             # سطر واحد طويل لوضع التمرين
+    line_svgs: list[str] = field(default_factory=list)   # سطور التمرين (كل سطر صفحة)
 
     def note_at(self, t: float) -> ScoreNote | None:
         lo, hi = 0, len(self.notes) - 1
@@ -301,8 +301,9 @@ def build_mei(events, meter: str, key_sig: str, key_map: dict[str, str], bpm: fl
 
 
 def render_svg(mei: str, page_width: int = 1500, scale: int = 40,
-               horizontal: bool = False) -> list[str]:
-    """horizontal: سطر واحد طويل (للتمرين: النوتة بتمشي بنعومة من غير ما تنط من سطر لسطر)."""
+               lines: bool = False) -> list[str]:
+    """lines: كل سطر في صفحة لوحده (للتمرين: السطور بتترص جنب بعض وبتمشي بنعومة،
+    والبرنامج بيرسم بس السطور اللي قدام عينك — أخف بكتير من صفحة واحدة عرضها 50 ألف بكسل)."""
     import verovio
 
     tk = verovio.toolkit()
@@ -311,12 +312,12 @@ def render_svg(mei: str, page_width: int = 1500, scale: int = 40,
     except Exception:
         pass
     tk.setOptions({
-        "pageWidth": 100000 if horizontal else page_width, "pageHeight": 60000,
-        "adjustPageHeight": True, "adjustPageWidth": horizontal,
-        "scale": scale, "breaks": "none" if horizontal else "auto",
+        "pageWidth": 2400 if lines else page_width, "pageHeight": 300 if lines else 60000,
+        "adjustPageHeight": True, "scale": scale, "breaks": "auto",
         "header": "none", "footer": "none",
-        "svgViewBox": True, "spacingSystem": 4, "pageMarginTop": 30,
-        "pageMarginBottom": 40, "pageMarginLeft": 40, "pageMarginRight": 40,
+        "svgViewBox": True, "spacingSystem": 4,
+        "pageMarginTop": 10 if lines else 30, "pageMarginBottom": 10 if lines else 40,
+        "pageMarginLeft": 10 if lines else 40, "pageMarginRight": 10 if lines else 40,
     })
     if not tk.loadData(mei):
         raise RuntimeError("Verovio مقدرش يقرا النوتة")
@@ -345,12 +346,12 @@ def build_score(res, page_width: int = 1500, render: bool = True) -> Score:
     clef_down = bool(idxs) and float(np.median(idxs)) < -6
     mei, idmap = build_mei(events, meter, key_sig, key_map, bpm, res.title, clef_down)
     svgs = render_svg(mei, page_width) if render else []
-    strip = ""
+    lines = []
     if render:
         try:
-            strip = render_svg(mei, horizontal=True)[0]
+            lines = render_svg(mei, lines=True)
         except Exception:
-            strip = ""
+            lines = []
     # التوقيت الحقيقي للغُنا (مش المقرّب على الشبكة): الكيبورد وصوت البيانو بيمشوا عليه
     notes = []
     for k, e in enumerate(timed):
@@ -364,7 +365,7 @@ def build_score(res, page_width: int = 1500, render: bool = True) -> Score:
             end = min(end, nxt)
         end = max(end, start + 0.05)
         notes.append(ScoreNote(start=start, end=end, index=idx, ids=idmap.get(k, [])))
-    return Score(notes=notes, svg_pages=svgs, strip_svg=strip, bpm=bpm, meter=meter, unit_s=unit_s,
+    return Score(notes=notes, svg_pages=svgs, line_svgs=lines, bpm=bpm, meter=meter, unit_s=unit_s,
                  offset_s=offset, key_sig=key_sig, mei=mei)
 
 

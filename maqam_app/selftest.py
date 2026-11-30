@@ -54,14 +54,16 @@ def run(out_path: str | None = None) -> int:
 
         (work / "selftest_report.html").write_text(build_report_html(res), encoding="utf-8")
         export_midi(res.notes, work / "selftest.mid", bpm=res.rhythm.bpm)
+        from .engine.separate_roformer import FT2, REVIVE, model_files
         checks = {
             "maqam": b.maqam.key == "bayati" and b.tonic == 4,
             "rhythm": res.rhythm.iqa.key == "maqsum" and abs(res.rhythm.bpm - 100) < 5,
             "tuning": abs(res.tuning.offset_cents - 23.6) < 10,
             "separation": res.separation_method == "roformer",
-            "fcpe": res.pitch.engine == "FCPE+SwiftF0",
+            "models": all(model_files(paths.models_dir(), n) for n in (FT2, REVIVE)),
+            "pitch": res.pitch.engine == "FCPE+RMVPE+SwiftF0",
             "score": res.score is not None and len(res.score.svg_pages) > 0
-            and bool(res.score.strip_svg),
+            and len(res.score.line_svgs) > 0,
             "voices": all(f"lead_{v}" in res.playback for v in ("piano", "strings", "accordion"))
             and "band_strings" in res.playback,
             "report": (work / "selftest_report.html").stat().st_size > 10000,

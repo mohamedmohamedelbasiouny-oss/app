@@ -1,6 +1,7 @@
 """ربط كل مراحل التحليل ببعض."""
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -104,7 +105,9 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
     from .separation import ai_method
 
     method = ai_method(settings.sep_model) if settings.use_demucs else None
-    key = file_hash(path) + {"roformer": "_r", "mdx": "_m"}.get(method or "", "_h")
+    from .separation import variant_tag
+    key = file_hash(path) + {"roformer": "_r" + variant_tag(settings.sep_model),
+                             "mdx": "_m"}.get(method or "", "_h")
     stems = _load_cached_stems(key)
     if stems is None or (method and stems.method != method):
         try:
@@ -213,9 +216,38 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
     except Exception as e:  # وضع التمرين مش لازم يوقّف التحليل كله
         warnings.append(f"مقدرتش أعمل النوتة الموسيقية: {e}")
     timings["total"] = time.time() - t0
+    if not os.environ.get("MAQAM_NO_PRUNE"):
+        try:
+            prune_cache()
+        except Exception:
+            pass
     if progress:
         progress(1.0, "خلص التحليل")
     return res
+
+
+def prune_cache(keep: int = 6) -> None:
+    """الملفات المؤقتة (المسارات، أصوات التمرين، نسخ السرعات) بتتحفظ لآخر كام أغنية بس —
+    عشان التبديل يبقى فوري من غير ما الهارد يتملي. الحفظ الدائم بيبقى من «تصدير» بس."""
+    import re
+    import shutil
+
+    d = paths.cache_dir()
+    groups: dict[str, list[Path]] = {}
+    for f in d.iterdir():
+        m = re.search(r"([0-9a-f]{16})", f.name)
+        if f.name.startswith("m_") and f.suffix == ".m4a":       # نسخ AAC قديمة مش مستخدمة
+            f.unlink(missing_ok=True)
+            continue
+        if m:
+            groups.setdefault(m.group(1), []).append(f)
+    newest = sorted(groups, key=lambda k: max(x.stat().st_mtime for x in groups[k]), reverse=True)
+    for k in newest[keep:]:
+        for f in groups[k]:
+            try:
+                shutil.rmtree(f) if f.is_dir() else f.unlink()
+            except OSError:
+                pass
 
 
 def analyze_url(url: str, settings: Settings | None = None,

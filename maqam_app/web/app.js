@@ -1,5 +1,6 @@
 // MMB-piano — الواجهة (نفس الكود للكمبيوتر وللموبايل بعدين)
 import { icon } from "./icons.js";
+import { Player } from "./player.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -67,7 +68,7 @@ function setIcons() {
 // ---------------------------------------------------------------- اللوحات اللي بتتكبر وتتصغر
 function setupSplitters() {
   const root = document.documentElement;
-  const sideW = store.get("sideW", 360), pianoH = store.get("pianoH", 190);
+  const sideW = store.get("sideW", 360), pianoH = store.get("pianoH2", 230);
   root.style.setProperty("--side-w", sideW + "px"); root.style.setProperty("--piano-h", pianoH + "px");
   const drag = (el, onMove, onEnd) => {
     el.addEventListener("pointerdown", (e) => {
@@ -86,7 +87,7 @@ function setupSplitters() {
     const r = $("viewPractice").getBoundingClientRect();
     const h = Math.max(90, Math.min(r.height - 120, r.bottom - e.clientY));
     root.style.setProperty("--piano-h", h + "px");
-  }, () => { store.set("pianoH", parseInt(getComputedStyle(root).getPropertyValue("--piano-h"))); relayout(); });
+  }, () => { store.set("pianoH2", parseInt(getComputedStyle(root).getPropertyValue("--piano-h"))); relayout(); });
   $("splitSide").addEventListener("dblclick", () => { root.style.setProperty("--side-w", "360px"); store.set("sideW", 360); relayout(); });
   const side = (on) => { $("ws").classList.toggle("noside", !on); $("btnSide").classList.toggle("on", on); store.set("side", on); relayout(); };
   side(store.get("side", true));
@@ -149,7 +150,7 @@ function setupInputs() {
   $("btnSettings").onclick = openSettings;
   $("setCancel").onclick = () => ($("settingsModal").hidden = true);
   $("setTheme").value = themeNow();
-  $("setTheme").onchange = () => { applyTheme($("setTheme").value); store.set("theme", $("setTheme").value); };
+  $("setTheme").onchange = () => { store.set("theme", $("setTheme").value); applyTheme($("setTheme").value); };
   $("setSave").onclick = saveSettings;
   // اللوحات
   $("sideTabs").querySelectorAll("button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
@@ -241,7 +242,9 @@ async function loadResult() {
     `<option value="none">ولا حاجة — اللحن لوحده</option>`;
   const bg = store.get("bg", "mix");
   $("bgSel").value = bg === "none" || (R.bgs || []).includes(bg) ? bg : "mix";
-  setSource(0, false);
+  // نفس الأغنية (مثلًا بعد تصحيح المقام): الصوت متحمّل خلاص — مش بنحمّله تاني
+  const songKey = R.audio_key || (R.title + "|" + R.duration);
+  if (songKey !== loadResult._song) { loadResult._song = songKey; newSong(); } else setSource();
   renderMaqam(); renderNotes(); renderRhythm(); renderOrgan();
   await loadScore();
   setView(R.score ? store.get("view", "practice") : "plot");
@@ -251,7 +254,8 @@ function setView(v) {
   $("viewSeg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
   $("viewPractice").hidden = v !== "practice"; $("viewPlot").hidden = v !== "plot";
   store.set("view", v);
-  if (v === "plot") drawPlot(); else relayout();
+  if (v === "plot") drawPlot();
+  else if (!SC || !SC._u || !NOTEPOS.length) relayout();     // النوتة متقاسة قبل كده → مفيش إعادة حساب
 }
 function showTab(t) {
   $("sideTabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
@@ -349,7 +353,7 @@ function showOrgan(i) {
     if (on) s += `<text x="${j * W + W / 2}" y="94" font-size="14" font-weight="700" text-anchor="middle" fill="var(--accent-ink)">${sg(o.offsets[k])}</text>`; });
   s += `<rect x="0" y="4" width="350" height="8" fill="url(#ogSh)"/>`;
   Object.entries(black).forEach(([k, j]) => { k = +k; const on = o.offsets[k] !== 0, x = (j + 1) * W - W * 0.3, bw = W * 0.6, inset = bw * 0.11;
-    s += `<g filter="url(#ogDrop)"><rect x="${x}" y="2" width="${bw}" height="76" rx="3" fill="url(#og${on ? "Bon" : "B"})"/>`;
+    s += `<g><rect x="${x}" y="2" width="${bw}" height="76" rx="3" fill="url(#og${on ? "Bon" : "B"})"/>`;
     s += `<rect x="${x + inset}" y="2" width="${bw - 2 * inset}" height="69" rx="2" fill="url(#og${on ? "Bont" : "Bt"})"/></g>`;
     if (on) s += `<text x="${x + bw / 2}" y="62" font-size="11" font-weight="700" text-anchor="middle" fill="var(--accent-ink)">${sg(o.offsets[k])}</text>`; });
   s += `<rect x="0" y="0" width="350" height="5" fill="url(#ogFelt)"/>`;
@@ -364,41 +368,69 @@ function showOrgan(i) {
 let SC = null;           // {notes, strip}
 let NOTEPOS = [];        // لكل نوتة: {x} بإحداثيات النوتة نفسها
 let PIANO = null, curIdx = -1;
-// النوتة سطر واحد طويل بيتحرك لوحده والمؤشر ثابت (زي برامج تعليم البيانو) — مفيش نط من سطر لسطر
-const SX = { tx: 0, follow: true, anchor: 0, drag: null };
+// النوتة: سطور مترصوصة جنب بعض بتتحرك لوحدها والمؤشر ثابت (زي برامج تعليم البيانو) — مفيش نط من سطر لسطر.
+// كل سطر SVG لوحده؛ السطور اللي بره الشاشة مش بتترسم خالص (content-visibility) فالحركة خفيفة.
+const SX = { tx: 0, follow: true, anchor: 0, drag: null, pages: [], W: 0 };
 async function loadScore() {
-  SC = R.score; $("score").innerHTML = ""; NOTEPOS = []; curIdx = -1; SX.follow = true;
+  SC = R.score; $("score").innerHTML = ""; NOTEPOS = []; curIdx = -1; tick._lit = -1; SX.follow = true; SX.pages = []; SX.tx = 0;
   if (!SC) return;
-  const url = SC.strip ? `/api/score/strip.svg?v=${version}` : `/api/score/0.svg?v=${version}`;
-  const r = await fetch(withT(url), { headers: H() });
-  $("score").innerHTML = await r.text();
-  SC._fit = false;
+  const r = await fetch(withT(SC.lines ? `/api/score/lines.svg?v=${version}` : `/api/score/0.svg?v=${version}`), { headers: H() });
+  if (!r.ok) { toast("مقدرتش أحمّل النوتة الموسيقية"); return; }
+  const parts = (await r.text()).split("<!--LINE-->").filter((p) => p.includes("<svg"));
+  $("score").innerHTML = parts.map((p) => `<div class="pg">${p}</div>`).join("");
+  SX.pages = [...$("score").querySelectorAll(".pg")].filter((d) => d.querySelector("svg")).map((d) => {
+    const svg = d.querySelector("svg"); const vb = (svg.getAttribute("viewBox") || "0 0 100 30").split(/\s+/).map(Number);
+    // مساحة فوق وتحت للخطوط الإضافية (النوتات العالية/الواطية) — السطر بيتقص عند حدوده
+    const pad = vb[3] * 0.5;
+    svg.setAttribute("viewBox", `${vb[0]} ${vb[1] - pad} ${vb[2]} ${vb[3] + 2 * pad}`);
+    svg.removeAttribute("width"); svg.removeAttribute("height");
+    return { d, svg, vw: vb[2], vh: vb[3] + 2 * pad };
+  });
+  SC._u = null;
   $("score").querySelectorAll("g.note").forEach((g) => g.addEventListener("click", () => { if (SX.moved) return; const n = SC.notes.find((n) => n.ids.includes(g.id)); if (n) playFrom(n.s); }));
   const keys = SC.notes.map((n) => n.key);
   let lo = Math.floor(Math.min(...keys) / 12) * 12, hi = (Math.floor(Math.max(...keys) / 12) + 1) * 12;
   if (hi - lo < 24) hi = lo + 24; PIANO = { lo, hi: Math.min(hi, lo + 48) };
   requestAnimationFrame(() => { measureScore(); drawPiano(); });
 }
-function fitScore() {
-  // Verovio بيدي مقاس مش مظبوط للسطر الطويل — بنقص الـ viewBox على المحتوى بالظبط
-  const svg = $("score").querySelector("svg"); if (!svg) return false;
-  try {
-    const bb = svg.getBBox(); if (!bb.width) return false;
-    svg.setAttribute("viewBox", `${bb.x - 40} ${bb.y - 30} ${bb.width + 80} ${bb.height + 60}`);
-    svg.removeAttribute("width"); svg.removeAttribute("height");
-    return true;
-  } catch { return false; }
+// مقاسات السطور على قد ارتفاع اللوحة
+function layoutPages() {
+  const H = $("scoreWrap").clientHeight, h = Math.max(80, Math.min(H * 0.96, 420)), top = (H - h) / 2;
+  let x = 0;
+  for (const p of SX.pages) {
+    p.w = (h * p.vw) / p.vh; p.left = x; x += p.w;
+    p.d.style.cssText = `width:${p.w.toFixed(1)}px;height:${h.toFixed(1)}px;margin-top:${top.toFixed(1)}px;contain-intrinsic-size:${p.w.toFixed(1)}px ${h.toFixed(1)}px`;
+  }
+  SX.W = x; $("score").style.width = x + "px";
 }
 function measureScore() {
-  if (!SC || $("viewPractice").hidden) return;
-  if (!SC._fit) SC._fit = fitScore();
-  const base = $("score").getBoundingClientRect();
-  NOTEPOS = SC.notes.map((n) => {
-    const g = document.getElementById(n.ids[0]); if (!g) return null;
-    const b = g.getBoundingClientRect();
-    return { x: b.left - base.left + b.width / 2 };
-  });
+  if (!SC || $("viewPractice").hidden || !SX.pages.length) return;
+  layoutPages();
+  if (!SC._u) {
+    // مرة واحدة بس: مكان كل نوتة جوه السطر بتاعها (بوحدات السطر نفسه) — بعد كده أي تكبير/تصغير حساب بس
+    $("score").classList.add("measuring");
+    // نخلّي المدرج (الخمس خطوط) في نص اللوحة بالظبط في كل السطور
+    for (const p of SX.pages) {
+      const st = p.svg.querySelector("g.staff"); if (!st) continue;
+      const vb = p.svg.getAttribute("viewBox").split(/\s+/).map(Number);
+      const pr = p.d.getBoundingClientRect(), sr = st.getBoundingClientRect();
+      if (!pr.height || !sr.height) continue;
+      const cy = vb[1] + ((sr.top + sr.height / 2 - pr.top) / pr.height) * vb[3];
+      p.svg.setAttribute("viewBox", `${vb[0]} ${cy - vb[3] / 2} ${vb[2]} ${vb[3]}`);
+    }
+    const pageOf = new Map(); SX.pages.forEach((p, i) => pageOf.set(p.d, i));
+    const rects = SX.pages.map((p) => p.d.getBoundingClientRect());
+    SC._u = SC.notes.map((n) => {
+      const g = document.getElementById(n.ids[0]); if (!g) return null;
+      const d = g.closest(".pg"), pi = pageOf.get(d); if (pi === undefined) return null;
+      const b = g.getBoundingClientRect(), pr = rects[pi];
+      return { p: pi, u: ((b.left + b.width / 2 - pr.left) / pr.width) * SX.pages[pi].vw };
+    });
+    $("score").classList.remove("measuring");
+  }
+  NOTEPOS = SC._u.map((m) => (m ? { x: SX.pages[m.p].left + (m.u / SX.pages[m.p].vw) * SX.pages[m.p].w } : null));
   SX.anchor = $("scoreWrap").clientWidth * 0.3;
+  if (au.paused) setScoreX(SX.anchor - (NOTEPOS[Math.max(0, noteIndexAt(au.currentTime))]?.x || NOTEPOS.find(Boolean)?.x || 0));
 }
 function setupScoreDrag() {
   // تسحب النوتة بالماوس عشان تشوف اللي قدام/ورا (والتشغيل بيرجعها تمشي لوحدها)
@@ -410,7 +442,7 @@ function setupScoreDrag() {
   w.addEventListener("wheel", (e) => { e.preventDefault(); SX.follow = false; setScoreX(SX.tx - (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY)); }, { passive: false });
 }
 function setScoreX(tx) {
-  const W = $("score").scrollWidth, vw = $("scoreWrap").clientWidth;
+  const W = SX.W || $("score").scrollWidth, vw = $("scoreWrap").clientWidth;
   tx = Math.min(vw * 0.5, Math.max(vw * 0.5 - W, tx));
   if (Math.abs(tx - SX.tx) < 0.05) return;
   SX.tx = tx; $("score").style.transform = `translate3d(${tx.toFixed(1)}px,0,0)`;
@@ -431,66 +463,80 @@ function kbdDefs(p) {
     <linearGradient id="${p}Bnx" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a41"/><stop offset="1" ${st("var(--key-next-dark)")}/></linearGradient>
     <linearGradient id="${p}Sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".45"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
     <linearGradient id="${p}Felt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" ${st("var(--felt-1)")}/><stop offset="1" ${st("var(--felt-2)")}/></linearGradient>
-    <filter id="${p}Drop" x="-30%" y="-10%" width="160%" height="130%"><feDropShadow dx="1.2" dy="2.4" stdDeviation="1.4" flood-color="#000" flood-opacity=".55"/></filter>
+    <radialGradient id="${p}Glow" cx=".5" cy=".75" r=".75"><stop offset="0" stop-color="#fff6c8" stop-opacity=".95"/><stop offset=".45" stop-color="#f2c94c" stop-opacity=".55"/><stop offset="1" stop-color="#e2b84f" stop-opacity="0"/></radialGradient>
   </defs>`;
+}
+// نسب البيانو الحقيقي: المفتاح الأبيض طوله ~5.6 مرة عرضه، والأسود 58% من العرض و 63% من الطول
+const KEY_RATIO = 5.6, BLACK_W = 0.58, BLACK_L = 0.63;
+// مكان المفتاح الأسود مش في النص بالظبط (زي البيانو الحقيقي)
+const BLACK_OFF = { 1: -0.12, 3: 0.12, 6: -0.14, 8: 0, 10: 0.14 };
+function pianoLayout(W, Hav) {
+  // أقل مدى لازم يبان (مدى اللحن)، ولو فيه مكان زيادة بنزوّد أوكتافات بدل ما نمط المفاتيح
+  const whitesIn = (lo, hi) => { let n = 0; for (let m = lo; m <= hi; m++) if (WHITE[m % 12]) n++; return n; };
+  let lo = PIANO.lo, hi = PIANO.hi;
+  const need = whitesIn(lo, hi);
+  let ww = W / need, keyH = ww * KEY_RATIO;
+  if (keyH > Hav) {
+    keyH = Hav; ww = keyH / KEY_RATIO;
+    let n = Math.floor(W / ww);
+    while (whitesIn(lo, hi) < n) {             // نوسّع من الناحيتين بالتبادل
+      if (whitesIn(lo, hi + 1) <= n) hi++;
+      if (whitesIn(lo - 1, hi) <= n && lo > 21) lo--;
+      if (hi >= 108 && lo <= 21) break;
+      if (whitesIn(lo, hi) >= n) break;
+    }
+    while (!WHITE[lo % 12]) lo++;
+    while (!WHITE[hi % 12]) hi--;
+    ww = W / whitesIn(lo, hi); keyH = Math.min(Hav, ww * KEY_RATIO);
+  }
+  return { lo, hi, ww, keyH };
 }
 function drawPiano() {
   if (!PIANO || !R) return;
   const svg = $("piano"), box = svg.getBoundingClientRect();
-  const Wd = Math.max(300, box.width), Hd = Math.max(60, box.height);
-  svg.setAttribute("viewBox", `0 0 ${Wd} ${Hd}`);
-  const whites = []; for (let m = PIANO.lo; m <= PIANO.hi; m++) if (WHITE[m % 12]) whites.push(m);
-  const felt = 7, ww = Wd / whites.length, bh = (Hd - felt) * 0.62, pos = {}; whites.forEach((m, i) => (pos[m] = i));
-  const lip = Math.max(5, Hd * 0.055), tuned = R.organ.offsets;
-  // المساحة البيضا تحت المفاتيح السودا: ضبط السنت + اسم النوتة + الاسم العربي من غير تداخل
-  const free = Hd - lip - felt - bh - 4;
-  const fs = Math.max(8, Math.min(14, ww / 3, (free - 8) / 2.6));
-  const showAr = free >= 2.6 * fs + 8, yAr = Hd - lip - 4, ySol = showAr ? yAr - fs * 0.8 - 3 : Hd - lip - 5;
-  const yTun = Math.min(felt + bh + fs * 0.8 + 3, ySol - fs - 2);
+  const W = Math.max(300, box.width), Hav = Math.max(50, box.height);
+  const felt = 6, L = pianoLayout(W, Hav - felt), { ww, keyH } = L;
+  const H = keyH + felt, y0 = Hav - H;                 // الكيبورد تحت، ومن غير مط
+  svg.setAttribute("viewBox", `0 0 ${W} ${Hav}`);
+  const whites = []; for (let m = L.lo; m <= L.hi; m++) if (WHITE[m % 12]) whites.push(m);
+  const pos = {}; whites.forEach((m, i) => (pos[m] = i));
+  const bw = ww * BLACK_W, bh = keyH * BLACK_L, top = y0 + felt, lip = Math.max(3, keyH * 0.04);
+  const fs = Math.max(8, Math.min(13, ww * 0.34)), showAr = ww >= 26;
   let s = kbdDefs("pk");
+  s += `<rect x="0" y="${y0}" width="${W}" height="${felt}" fill="url(#pkFelt)"/>`;
   whites.forEach((m, i) => {
-    const x = i * ww + 0.6, w = ww - 1.2, h = Hd - felt - 1;
-    s += `<g class="wk" id="k${m}"><rect class="body" x="${x}" y="${felt}" width="${w}" height="${h}" rx="3.5"/>`;
-    s += `<rect class="lip" x="${x}" y="${felt + h - lip}" width="${w}" height="${lip}" rx="3"/>`;
-    s += `<text x="${i * ww + ww / 2}" y="${ySol}" font-size="${fs}" text-anchor="middle" class="kl">${WHITE[m % 12][0]}</text>`;
-    if (showAr) s += `<text x="${i * ww + ww / 2}" y="${yAr}" font-size="${fs * 0.8}" text-anchor="middle" class="kl2">${WHITE[m % 12][1]}</text>`;
-    if (tuned[m % 12]) s += `<text x="${i * ww + ww / 2}" y="${yTun}" font-size="${fs * 0.8}" font-weight="700" text-anchor="middle" class="kt">${tuned[m % 12]}</text>`;
-    s += `</g>`;
+    const x = i * ww + 0.5, w = ww - 1;
+    s += `<g class="wk" id="k${m}"><rect class="body" x="${x}" y="${top}" width="${w}" height="${keyH}" rx="${Math.min(4, ww * 0.12)}"/>`;
+    s += `<rect class="lip" x="${x}" y="${top + keyH - lip}" width="${w}" height="${lip}" rx="2"/>`;
+    s += `<rect class="glow" x="${x}" y="${top}" width="${w}" height="${keyH}" rx="3" fill="url(#pkGlow)"/>`;
+    const lab = WHITE[m % 12];
+    s += `<text x="${x + w / 2}" y="${top + keyH - lip - (showAr ? fs * 1.15 : 4)}" font-size="${fs}" text-anchor="middle" class="kl">${lab[0]}${m % 12 === 0 ? `<tspan class="oct" font-size="${fs * 0.7}">${Math.floor(m / 12) - 1}</tspan>` : ""}</text>`;
+    if (showAr) s += `<text x="${x + w / 2}" y="${top + keyH - lip - 3}" font-size="${fs * 0.78}" text-anchor="middle" class="kl2">${lab[1]}</text>`;
+    s += `<circle class="qt" cx="${x + w / 2}" cy="${top + keyH * 0.5}" r="${Math.max(4, ww * 0.17)}"/></g>`;
   });
-  // ظل اللباد اللي فوق المفاتيح
-  s += `<rect x="0" y="${felt}" width="${Wd}" height="9" fill="url(#pkSh)" pointer-events="none"/>`;
-  for (let m = PIANO.lo; m <= PIANO.hi; m++) {
+  s += `<rect x="0" y="${top}" width="${W}" height="${Math.max(4, keyH * 0.05)}" fill="url(#pkSh)" pointer-events="none"/>`;
+  for (let m = L.lo; m <= L.hi; m++) {
     if (WHITE[m % 12] || pos[m - 1] === undefined) continue;
-    const bw = ww * 0.6, x = (pos[m - 1] + 1) * ww - bw / 2, inset = bw * 0.11;
-    s += `<g class="bk" id="k${m}" filter="url(#pkDrop)"><rect class="body" x="${x}" y="${felt - 2}" width="${bw}" height="${bh + 2}" rx="2.5"/>`;
-    s += `<rect class="top" x="${x + inset}" y="${felt - 2}" width="${bw - 2 * inset}" height="${bh - bh * 0.085}" rx="2"/>`;
-    s += `<text x="${x + bw / 2}" y="${felt + bh - bh * 0.085 - 6}" font-size="${fs * 0.72}" text-anchor="middle" class="bl">${BLACK[m % 12]}</text>`;
-    if (tuned[m % 12]) s += `<text x="${x + bw / 2}" y="${felt + 13}" font-size="${fs * 0.7}" font-weight="700" text-anchor="middle" class="kt">${tuned[m % 12]}</text>`;
-    s += `</g>`;
+    const x = (pos[m - 1] + 1) * ww - bw / 2 + BLACK_OFF[m % 12] * bw, inset = bw * 0.1;
+    s += `<rect x="${x + 1.5}" y="${top}" width="${bw}" height="${bh + 3}" rx="2" fill="#0007" pointer-events="none"/>`;
+    s += `<g class="bk" id="k${m}"><rect class="body" x="${x}" y="${top - 1}" width="${bw}" height="${bh + 1}" rx="2"/>`;
+    s += `<rect class="top" x="${x + inset}" y="${top - 1}" width="${bw - 2 * inset}" height="${bh * 0.9}" rx="1.5"/>`;
+    s += `<rect class="glow" x="${x}" y="${top - 1}" width="${bw}" height="${bh + 1}" rx="2" fill="url(#pkGlow)"/>`;
+    s += `<circle class="qt" cx="${x + bw / 2}" cy="${top + bh * 0.55}" r="${Math.max(3.5, bw * 0.26)}"/></g>`;
   }
-  s += `<rect x="0" y="0" width="${Wd}" height="${felt}" fill="url(#pkFelt)"/>`;
-  s += `<g id="qtBadge" style="display:none"><rect rx="8" width="38" height="22" class="qb"/><text x="19" y="16" font-size="13" text-anchor="middle" class="qbt"></text></g>`;
   svg.innerHTML = s;
-  PIANO.geom = { ww, bh: bh + felt, pos, Hd };
   lastKey = null; lastNext = null;
 }
 let lastKey = null, lastNext = null;
 function setPianoKeys(n, nx) {
-  const key = n ? n.key : null, next = nx ? nx.key : null;
-  if (key === lastKey && next === lastNext) return;
-  if (lastKey !== null) $("k" + lastKey)?.classList.remove("on");
+  // المفتاح اللي بيتعزف بينوّر (جلو دهبي) — ولو النغمة ربع تون بتظهر دايرة حمرا صغيرة عليه، من غير أي كلام
+  const key = n ? n.key : null, next = nx ? nx.key : null, qt = !!(n && n.bend);
+  if (key === lastKey && next === lastNext && qt === setPianoKeys._qt) return;
+  if (lastKey !== null) { const e = $("k" + lastKey); if (e) e.classList.remove("on", "q"); }
   if (lastNext !== null) $("k" + lastNext)?.classList.remove("next");
   if (next !== null && next !== key) $("k" + next)?.classList.add("next");
-  if (key !== null) $("k" + key)?.classList.add("on");
-  lastKey = key; lastNext = next;
-  const badge = $("qtBadge");
-  if (badge && n && n.bend && PIANO.geom) {
-    const { ww, bh, pos, Hd } = PIANO.geom, white = !!WHITE[key % 12];
-    const cx = white ? pos[key] * ww + ww / 2 : (pos[key - 1] + 1) * ww, y = white ? Hd * 0.45 : bh * 0.45;
-    badge.setAttribute("transform", `translate(${cx - 19},${y - 11})`); badge.style.display = "";
-    badge.querySelector("text").textContent = n.bend < 0 ? "½♭" : "½♯";
-  } else if (badge) badge.style.display = "none";
-  $("nowNote").textContent = n ? `${n.solfege}  (${n.western})` : "";
+  if (key !== null) { const e = $("k" + key); if (e) { e.classList.add("on"); e.classList.toggle("q", qt); } }
+  lastKey = key; lastNext = next; setPianoKeys._qt = qt;
 }
 
 // ---------------------------------------------------------------- خط اللحن
@@ -499,6 +545,10 @@ function drawPlot() {
   if (!R || $("viewPlot").hidden) return;
   const wrap = $("plotWrap"), cv = $("plot"), dpr = window.devicePixelRatio || 1;
   const Wv = wrap.clientWidth, Hh = Math.max(200, wrap.clientHeight - 4), W = Math.round(Wv * zoom);
+  // لو مفيش حاجة اتغيرت (نفس الأغنية والمقاس والتكبير والألوان) مش بنرسم تاني — التبديل بين العروض فوري
+  const sig = [version, Wv, Hh, zoom, dpr, themeNow()].join("|");
+  if (sig === drawPlot._sig && PLOT) return;
+  drawPlot._sig = sig;
   const top = 26, bottom = 22;
   // عرض الهامش على قد أطول اسم نوتة
   const gx = cv.getContext("2d"); gx.font = "11px Segoe UI, sans-serif";
@@ -534,54 +584,59 @@ function drawPlot() {
   g.fillStyle = DIM; g.textAlign = "center";
   const step = [5, 10, 15, 30, 60, 120].find((s) => pw / (D / s) > 55) || 300;
   for (let tt = 0; tt <= D; tt += step) g.fillText(fmt(tt), X(tt), Hh - 10);
-  PLOT = { X, top, ph, left, pw, D };
+  PLOT = { X, top, ph, left, pw, D, h: Hh };
 }
 let PLOT = null;
 
-// ---------------------------------------------------------------- المشغل + ساعة واحدة للحركة الناعمة
-const au = $("au");
-const clock = { media: 0, perf: 0 };
-function now() {
-  // currentTime بيتحدث على فترات؛ بين التحديثات بنكمّل بالوقت الحقيقي عشان الحركة تبقى ناعمة
-  const t = au.currentTime, p = performance.now();
-  if (au.paused || au.seeking) { clock.media = t; clock.perf = p; return t; }
-  if (t !== clock.media) { clock.media = t; clock.perf = p; return t; }
-  return clock.media + ((p - clock.perf) / 1000) * au.playbackRate;
-}
+// ---------------------------------------------------------------- المشغل (Web Audio — كل المسارات في الذاكرة، ساعة واحدة)
+const au = new Player((name, rate) => withT(`/api/audio/raw/${name}.wav?s=${encodeURIComponent(loadResult._song || "")}` + (rate !== 1 ? `&r=${rate}` : "")));
+const now = () => au.audibleTime;
 const BG_LABELS = { mix: "الأغنية كاملة", instruments: "الموسيقى من غير المطرب", band: "الموسيقى بالوتريات",
                     vocals: "صوت المطرب بس", drums: "الإيقاع بس" };
-function setSource(t, play) {
-  // لو بدّلت بسرعة قبل ما الصوت اللي قبله يحمّل، نفتكر المكان الأصلي
-  if (au.src && au.readyState < 1 && setSource._t !== undefined) t = setSource._t;
-  setSource._t = t;
+const BG_FILE = { mix: "mix", instruments: "instruments", band: "band_strings", vocals: "vocals", drums: "drums" };
+function chosenTracks() {
   let lead = $("leadSel").value, bg = $("bgSel").value;
   if (lead === "none" && bg === "none") { bg = "mix"; $("bgSel").value = "mix"; }
   store.set("lead", lead); store.set("bg", bg);
-  au.src = withT(`/api/audio/${lead}__${bg}.m4a?v=${version}`);
-  au.preservesPitch = true; au.playbackRate = +$("speedSel").value;
-  au.addEventListener("loadedmetadata", () => { try { au.currentTime = t || 0; } catch {} au.playbackRate = +$("speedSel").value; if (play) au.play().catch(() => {}); }, { once: true });
+  return [lead === "none" ? null : "lead_" + lead, bg === "none" ? null : BG_FILE[bg]];
+}
+function setSource() {
+  const [lead, bg] = chosenTracks();
+  au.setTracks(lead, bg);
+}
+function newSong() {
+  // أغنية جديدة: نفضّي الذاكرة، ونحمّل اللي هيتسمع الأول، وبعدين الباقي في الخلفية
+  au.reset(); au.duration = R.duration; au.rate = 1; $("speedSel").value = "1";
+  const [lead, bg] = chosenTracks();
+  au.tracks = { lead, bg };
+  const first = [lead, bg].filter(Boolean);
+  const rest = ["mix", "instruments", ...(R.leads || []).map((l) => "lead_" + l), ...((R.bgs || []).includes("band") ? ["band_strings"] : [])]
+    .filter((n) => !first.includes(n));
+  const song = loadResult._song;
+  au.preload(first).then(() => { if (song === loadResult._song) au.preload(rest); });
 }
 function fill(el) { el.style.setProperty("--p", ((el.value - el.min) / (el.max - el.min)) * 100 + "%"); }
-function togglePlay() { if (!R) return; if (au.paused) au.play().catch(() => {}); else au.pause(); }
-function playFrom(t) { if (!R) return; au.currentTime = Math.max(0, t); clock.media = au.currentTime; SX.follow = true; au.play().catch(() => {}); }
-function seekBy(d) { if (!R) return; au.currentTime = Math.max(0, Math.min(R.duration, au.currentTime + d)); SX.follow = true; }
+function togglePlay() { if (!R) return; if (au.paused) au.play().catch((e) => toast("مشكلة في تشغيل الصوت: " + e.message)); else au.pause(); }
+function playFrom(t) { if (!R) return; au.seek(Math.max(0, t)); SX.follow = true; if (au.paused) au.play().catch(() => {}); }
+function seekBy(d) { if (!R) return; au.seek(Math.max(0, Math.min(R.duration, au.currentTime + d))); SX.follow = true; }
 let loop = { a: null, b: null, on: false };
+function applyLoop() { au.setLoop(loop.on ? loop.a : null, loop.on ? loop.b : null); }
 function setupPlayer() {
   $("pPlay").onclick = togglePlay; $("pBack").onclick = () => seekBy(-5); $("pFwd").onclick = () => seekBy(5);
-  au.addEventListener("play", () => ($("pPlay").innerHTML = icon("pause", 22)));
-  au.addEventListener("pause", () => ($("pPlay").innerHTML = icon("play", 22)));
+  au.on("play", () => { $("pPlay").innerHTML = icon("pause", 22); SX.follow = true; });
+  au.on("pause", () => ($("pPlay").innerHTML = icon("play", 22)));
+  au.on("loading", (on) => { $("player").classList.toggle("loading", on); if (on) toast("بيجهّز الصوت…", 1500); });
   let seeking = false;
   $("seek").addEventListener("input", () => { seeking = true; fill($("seek")); $("pCur").textContent = fmt(($("seek").value / 1000) * (R ? R.duration : 0)); });
-  $("seek").addEventListener("change", () => { if (R) { au.currentTime = ($("seek").value / 1000) * R.duration; SX.follow = true; } seeking = false; });
-  $("leadSel").onchange = $("bgSel").onchange = () => setSource(au.currentTime, !au.paused);
-  $("speedSel").onchange = () => { au.playbackRate = +$("speedSel").value; au.preservesPitch = true; };
+  $("seek").addEventListener("change", () => { if (R) { au.seek(($("seek").value / 1000) * R.duration); SX.follow = true; } seeking = false; });
+  $("leadSel").onchange = $("bgSel").onchange = setSource;
+  $("speedSel").onchange = () => au.setRate(+$("speedSel").value).catch(() => toast("مقدرتش أجهّز السرعة دي"));
   $("vol").oninput = () => { au.volume = $("vol").value / 100; fill($("vol")); store.set("vol", +$("vol").value); };
   $("vol").value = store.get("vol", 85); au.volume = $("vol").value / 100; fill($("vol")); fill($("seek"));
-  au.addEventListener("play", () => (SX.follow = true));
-  $("loopA").onclick = () => { loop.a = au.currentTime; $("loopA").classList.add("on"); toast("بداية التكرار " + fmt(loop.a)); };
-  $("loopB").onclick = () => { loop.b = au.currentTime; $("loopB").classList.add("on"); if (loop.a !== null && loop.b > loop.a) { loop.on = true; $("loopT").classList.add("on"); } toast("نهاية التكرار " + fmt(loop.b)); };
+  $("loopA").onclick = () => { loop.a = au.currentTime; $("loopA").classList.add("on"); if (loop.b !== null && loop.b <= loop.a) { loop.b = null; $("loopB").classList.remove("on"); } toast("بداية التكرار " + fmt(loop.a)); };
+  $("loopB").onclick = () => { loop.b = au.currentTime; $("loopB").classList.add("on"); if (loop.a !== null && loop.b > loop.a) { loop.on = true; $("loopT").classList.add("on"); applyLoop(); } toast("نهاية التكرار " + fmt(loop.b)); };
   $("loopT").onclick = () => { loop.on = !loop.on && loop.a !== null && loop.b > loop.a; $("loopT").classList.toggle("on", loop.on);
-    if (!loop.on) { loop.a = loop.b = null; $("loopA").classList.remove("on"); $("loopB").classList.remove("on"); } };
+    if (!loop.on) { loop.a = loop.b = null; $("loopA").classList.remove("on"); $("loopB").classList.remove("on"); } applyLoop(); };
   const plot = $("plot");
   plot.addEventListener("click", (e) => { if (!PLOT) return; const r = plot.getBoundingClientRect(); const t = ((e.clientX - r.left - PLOT.left) / PLOT.pw) * PLOT.D; playFrom(Math.max(0, Math.min(PLOT.D, t))); });
   $("plotWrap").addEventListener("wheel", (e) => { if (!e.ctrlKey && Math.abs(e.deltaY) < Math.abs(e.deltaX)) return; e.preventDefault(); zoom = Math.max(1, Math.min(12, zoom * (e.deltaY < 0 ? 1.25 : 0.8))); drawPlot(); }, { passive: false });
@@ -599,7 +654,6 @@ let lastSecIdx = -1, lastNoteRow = -1;
 function tick(seeking) {
   if (!R) return;
   const t = now(), D = R.duration;
-  if (loop.on && loop.b !== null && t >= loop.b) { au.currentTime = loop.a; clock.media = loop.a; }
   if (!seeking) { const v = Math.round((t / D) * 1000); if (+$("seek").value !== v) { $("seek").value = v; fill($("seek")); } }
   const ts = fmt(t); if (ts !== tick._ts) { tick._ts = ts; $("pCur").textContent = ts; $("pDur").textContent = fmt(D); }
   // المقطع الحالي
@@ -608,12 +662,14 @@ function tick(seeking) {
   // النوتة + البيانو + المؤشر الناعم
   if (SC && !$("viewPractice").hidden && NOTEPOS.length) {
     const i = noteIndexAt(t), n = i >= 0 ? SC.notes[i] : null, inNote = n && t < n.e;
-    if (i !== curIdx) {
-      $("score").querySelectorAll("g.note.cur").forEach((g) => g.classList.remove("cur"));
-      if (inNote) n.ids.forEach((id) => document.getElementById(id)?.classList.add("cur"));
-      curIdx = i;
+    // تلوين النوتة الحالية — بنلمس الـ DOM بس لما الحالة تتغير (مش كل فريم)
+    const want = inNote ? i : -1;
+    if (want !== tick._lit) {
+      if (tick._lit >= 0) SC.notes[tick._lit]?.ids.forEach((id) => document.getElementById(id)?.classList.remove("cur"));
+      if (want >= 0) n.ids.forEach((id) => document.getElementById(id)?.classList.add("cur"));
+      tick._lit = want;
     }
-    if (!inNote && curIdx === i && n && t >= n.e) $("score").querySelectorAll("g.note.cur").forEach((g) => g.classList.remove("cur"));
+    curIdx = i;
     setPianoKeys(inNote ? n : null, SC.notes[i + 1] || null);
     // مكان المؤشر: بين النوتة الحالية واللي بعدها حسب الوقت (حركة ناعمة)
     const p = i >= 0 ? NOTEPOS[i] : null, nx = NOTEPOS[i + 1], n2 = SC.notes[i + 1];
@@ -630,7 +686,7 @@ function tick(seeking) {
   if (PLOT && !$("viewPlot").hidden) {
     let ph = $("plotHead");
     if (!ph) { ph = document.createElement("div"); ph.id = "plotHead"; ph.style.cssText = "position:absolute;top:0;width:2px;background:#f2f2f4;pointer-events:none;will-change:transform"; $("plotWrap").style.position = "relative"; $("plotWrap").appendChild(ph); }
-    const x = PLOT.X(t); ph.style.height = $("plot").clientHeight + "px"; ph.style.transform = `translate3d(${x}px,0,0)`;
+    const x = PLOT.X(t); if (ph._h !== PLOT.h) { ph._h = PLOT.h; ph.style.height = PLOT.h + "px"; } ph.style.transform = `translate3d(${x}px,0,0)`;
     const w = $("plotWrap"); if (!au.paused && zoom > 1 && (x < w.scrollLeft + 30 || x > w.scrollLeft + w.clientWidth - 60)) w.scrollLeft = x - 60;
   }
   // سطر النوتات في الجدول

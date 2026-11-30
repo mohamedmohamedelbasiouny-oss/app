@@ -80,6 +80,27 @@ def roformer_available() -> bool:
         return False
 
 
+def roformer_names(model: str = "best") -> list[str] | None:
+    """الموديلات اللي هتشتغل: best = FT2 Bleedless (أو Kim)، max = FT2 + Revive 2 مع بعض."""
+    from . import paths
+    from .engine.separate_roformer import FT2, REVIVE, best_single, model_files
+
+    d = paths.models_dir()
+    if model == "max" and model_files(d, FT2) and model_files(d, REVIVE):
+        return [FT2, REVIVE]
+    one = best_single(d)
+    return [one] if one else None
+
+
+def variant_tag(model: str = "best") -> str:
+    """بيدخل في اسم الكاش — عشان ما نستخدمش فصل قديم بموديل تاني."""
+    if ai_method(model) != "roformer":
+        return ""
+    names = roformer_names(model) or []
+    short = {"vocals_ft2_bleedless": "f", "vocals_revive2": "v"}
+    return "".join(short.get(n, "k") for n in names)
+
+
 def ai_method(model: str = "best") -> str | None:
     """الموديل اللي هيتستخدم فعلًا: roformer / mdx / None (مافيش موديل)."""
     if model != "fast" and roformer_available():
@@ -105,8 +126,8 @@ def separate_mdx(audio: AudioData, progress: ProgressCB | None = None,
     if y.shape[0] == 1:
         y = np.repeat(y, 2, axis=0)
     method = ai_method(model)
-    sep = (RoformerSeparator(paths.models_dir()) if method == "roformer"
-           else MdxSeparator(paths.models_dir()))
+    sep = (RoformerSeparator(paths.models_dir(), names=roformer_names(model))
+           if method == "roformer" else MdxSeparator(paths.models_dir()))
     if progress:
         progress(0.0, f"فصل صوت المطرب على {sep.device}…")
     vocals, instrumental = sep.separate(

@@ -51,15 +51,15 @@ def _env(n: int, dur: float, attack: float, release: float) -> np.ndarray:
 def _piano_note(hz: float, dur: float, vel: float = 0.8) -> np.ndarray:
     tail = 0.35
     n = int((dur + tail) * SR)
-    t = np.arange(n) / SR
-    y = np.zeros(n)
+    t = (np.arange(n) / SR).astype(np.float32)          # float32: أسرع مرتين ومفيش فرق مسموع
+    y = np.zeros(n, np.float32)
     B = 0.0004   # inharmonicity خفيفة زي البيانو
     for k in range(1, 9):
         f = hz * k * np.sqrt(1 + B * k * k)
         if f > SR / 2 - 500:
             break
         decay = 1.6 + 0.9 * k
-        y += (0.55 ** (k - 1)) * np.sin(2 * np.pi * f * t) * np.exp(-t * decay)
+        y += np.float32(0.55 ** (k - 1)) * np.sin(np.float32(2 * np.pi * f) * t) * np.exp(np.float32(-decay) * t)
     attack = np.minimum(1.0, t / 0.004)
     release = np.where(t > dur, np.exp(-(t - dur) / 0.08), 1.0)
     hammer = np.exp(-t * 60) * 0.15 * np.sin(2 * np.pi * hz * 7.1 * t)
@@ -177,7 +177,7 @@ def render_band(res, y_instr: np.ndarray, sr: int, progress=None, cancel=None) -
 def write_practice_stems(score, res, out_dir: Path, progress=None, cancel=None) -> dict[str, Path]:
     """اللحن بـ 3 أصوات (بيانو، وتريات، أكورديون) + الموسيقى بوتريات — كل واحد ملف mono.
 
-    الخلطات (اللحن فوق الأغنية / فوق الموسيقى ...) بتتعمل وقت الطلب في السيرفر.
+    الخلط (اللحن فوق الأغنية / فوق الموسيقى ...) بيحصل جوه المشغّل نفسه (Web Audio) — تبديل فوري.
     """
     import soundfile as sf
 
@@ -207,28 +207,3 @@ def write_practice_stems(score, res, out_dir: Path, progress=None, cancel=None) 
     if f.exists():
         files["band_strings"] = f
     return files
-
-
-def mix_tracks(parts: list[tuple[Path, float]], out: Path, sr_out: int = SR) -> Path:
-    """خلط كذا ملف (كل واحد بمستوى صوت) في ملف واحد stereo — للتشغيل."""
-    import librosa
-    import soundfile as sf
-
-    acc = None
-    for path, gain in parts:
-        y, sr = sf.read(str(path), dtype="float32", always_2d=True)
-        if sr != sr_out:
-            y = librosa.resample(y.T, orig_sr=sr, target_sr=sr_out).T
-        if y.shape[1] == 1:
-            y = np.repeat(y, 2, axis=1)
-        y = y[:, :2] / (float(np.max(np.abs(y))) or 1.0) * gain
-        if acc is None:
-            acc = y
-        else:
-            L = max(len(acc), len(y))
-            acc = np.pad(acc, ((0, L - len(acc)), (0, 0))) + np.pad(y, ((0, L - len(y)), (0, 0)))
-    acc = acc / max(1.0, float(np.max(np.abs(acc))) / 0.95)
-    tmp = out.with_suffix(".tmp.wav")
-    sf.write(str(tmp), acc, sr_out, subtype="PCM_16")
-    tmp.replace(out)
-    return out

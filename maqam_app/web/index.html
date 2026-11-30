@@ -59,7 +59,6 @@
       </div>
       <div class="splitter h" id="splitPiano" title="اسحب لتكبير/تصغير البيانو"></div>
       <div class="piano-wrap" id="pianoWrap">
-        <div class="now-note" id="nowNote"></div>
         <svg id="piano" preserveAspectRatio="none"></svg>
       </div>
     </div>
@@ -136,7 +135,6 @@
     <button class="btn ghost icon-only sm" id="loopT" title="تكرار المقطع"></button>
   </div>
   <span class="vol"><span id="volIc"></span><input type="range" class="slider" id="vol" min="0" max="100" value="85" dir="ltr"></span>
-  <audio id="au" preload="auto" playsinline></audio>
 </footer>
 
 <div class="modal" id="settingsModal" hidden>
@@ -144,9 +142,13 @@
     <h3>الإعدادات</h3>
     <label class="row"><input type="checkbox" id="setAI"> فصل صوت المطرب بالذكاء الاصطناعي (موصى به)</label>
     <label class="col">موديل فصل الصوت
-      <select id="setSep"><option value="best">MelBand RoFormer — الأدق (موصى به)</option><option value="fast">MDX-Net — أسرع</option></select></label>
+      <select id="setSep">
+        <option value="best">دقيق — Kim FT2 Bleedless (موصى به)</option>
+        <option value="max">أقصى دقة — FT2 + Revive 2 مع بعض (أبطأ ~4 مرات، الأحسن مع كارت شاشة)</option>
+        <option value="fast">سريع — MDX-Net</option>
+      </select></label>
     <label class="col">التقاط النغمة
-      <select id="setEngine"><option value="auto">FCPE + SwiftF0 مع بعض — الأدق (موصى به)</option><option value="fcpe">FCPE لوحده</option><option value="pyin">pYIN (احتياطي)</option></select></label>
+      <select id="setEngine"><option value="auto">FCPE + RMVPE + SwiftF0 بيصوّتوا مع بعض — الأدق (موصى به)</option><option value="fcpe">FCPE لوحده</option><option value="pyin">pYIN (احتياطي)</option></select></label>
     <label class="col">مصدر اللحن
       <select id="setSrc">
         <option value="auto">تلقائي (صوت المطرب، ولو الغُنا قليل → الآلات)</option>

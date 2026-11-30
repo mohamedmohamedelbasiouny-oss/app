@@ -113,6 +113,7 @@ def result_to_json(res: AnalysisResult) -> dict:
         "melody": _melody(res),
         "grid": grid,
         "c_min": c_min, "c_max": c_max,
+        "audio_key": _audio_key(res),
         "leads": [k for k in ("piano", "strings", "accordion") if f"lead_{k}" in res.playback],
         "bgs": [k for k, f in (("mix", "mix"), ("instruments", "instruments"), ("band", "band_strings"),
                                ("vocals", "vocals"), ("drums", "drums")) if f in res.playback],
@@ -121,6 +122,21 @@ def result_to_json(res: AnalysisResult) -> dict:
         "maqam_list": _maqam_list(),
         "tonic_list": [{"pc": pc, "label": _tonic_label(pc)} for pc in range(24)],
     }
+
+
+def _audio_key(res) -> str:
+    """بيتغير لو ملفات الصوت اتغيرت (أغنية تانية أو تحليل جديد) — المشغّل بيعيد التحميل ساعتها بس."""
+    import hashlib
+    from pathlib import Path
+
+    h = hashlib.sha1()
+    for k in sorted(res.playback):
+        p = Path(res.playback[k])
+        try:
+            h.update(f"{k}:{p}:{p.stat().st_mtime_ns}".encode())
+        except OSError:
+            h.update(f"{k}:{p}".encode())
+    return h.hexdigest()[:12]
 
 
 def _maqam_list():
@@ -146,7 +162,7 @@ def _score(res):
         notes.append({"s": round(n.start, 3), "e": round(n.end, 3), "ids": n.ids,
                       "key": midi, "bend": int(round(bend)), "solfege": nn.solfege,
                       "western": nn.western})
-    return {"pages": len(sc.svg_pages), "strip": bool(getattr(sc, "strip_svg", "")), "bpm": round(sc.bpm), "meter": sc.meter,
+    return {"pages": len(sc.svg_pages), "lines": len(getattr(sc, "line_svgs", []) or []), "bpm": round(sc.bpm), "meter": sc.meter,
             "notes": notes}
 
 

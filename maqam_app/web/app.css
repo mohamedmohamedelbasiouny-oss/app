@@ -12,7 +12,7 @@
   --key-on: #f8e9a6; --key-on-2: #e2b84f; --key-on-3: #9c6f1f;
   --key-next: #f3ead2; --key-next-dark: #5d4a22;
   --felt-1: #6b1720; --felt-2: #33090e;
-  --side-w: 360px; --piano-h: 190px; --score-h: 210px; --radius: 12px;
+  --side-w: 360px; --piano-h: 230px; --score-h: 210px; --radius: 12px;
   --font: "Segoe UI", -apple-system, "SF Arabic", "Noto Sans Arabic", Tahoma, sans-serif;
   color-scheme: dark;
 }
@@ -161,8 +161,10 @@ td.num { direction: ltr; text-align: center; }
 .score-wrap { flex: 1; min-height: 110px; overflow: hidden; position: relative; direction: ltr; background: var(--paper);
   border-radius: 0; cursor: grab; touch-action: none; }
 .score-wrap.drag { cursor: grabbing; }
-#score { position: absolute; left: 0; height: min(100%, 250px); top: max(0px, calc(50% - 125px)); will-change: transform; }
-#score svg { height: 100%; width: auto; display: block; overflow: visible; }
+#score { position: absolute; left: 0; top: 0; height: 100%; display: flex; align-items: flex-start; will-change: transform; }
+#score .pg { flex: none; content-visibility: auto; }
+#score.measuring .pg { content-visibility: visible; }
+#score svg { width: 100%; height: 100%; display: block; overflow: visible; }
 #score g.note.cur, #score g.note.cur * { fill: #b07b12 !important; stroke: #b07b12; }
 #score g.note.done, #score g.note.done * { fill: #8a8577; }
 #score g.note { cursor: pointer; }
@@ -170,30 +172,28 @@ td.num { direction: ltr; text-align: center; }
 .score-wrap::before, .score-wrap::after { content: ""; position: absolute; top: 0; bottom: 0; width: 40px; z-index: 2; pointer-events: none; }
 .score-wrap::before { left: 0; background: linear-gradient(to right, var(--paper), transparent); }
 .score-wrap::after { right: 0; background: linear-gradient(to left, var(--paper), transparent); }
-.piano-wrap { height: var(--piano-h); flex: none; background: var(--stage); position: relative; direction: ltr; display: flex; flex-direction: column; padding: 0 8px 8px; }
-.now-note { color: var(--now-note); text-align: center; font-weight: 700; padding: 5px; min-height: 26px; font-size: 14px; direction: rtl; letter-spacing: .2px; }
-#piano { flex: 1; width: 100%; display: block; border-radius: 6px; box-shadow: 0 6px 18px #0009, 0 1px 0 #ffffff14; }
-#piano g { transform-box: fill-box; transform-origin: 50% 0; transition: transform .05s ease-out; }
-#piano .wk .body { fill: url(#pkW); stroke: #00000030; stroke-width: .8; }
+.piano-wrap { height: var(--piano-h); flex: none; background: var(--stage); position: relative; direction: ltr; display: flex; flex-direction: column; padding: 6px 8px 8px; }
+#piano { flex: 1; width: 100%; display: block; }
+#piano .wk .body { fill: url(#pkW); stroke: #00000038; stroke-width: .8; }
 #piano .wk .lip { fill: var(--wk-bot); }
 #piano .bk .body { fill: url(#pkB); }
 #piano .bk .top { fill: url(#pkBt); }
+#piano .glow, #piano .qt { opacity: 0; pointer-events: none; }
+/* المفتاح اللي بيتعزف: لون + جلو دهبي — من غير أي اسم */
 #piano .wk.on .body { fill: url(#pkWon); }
 #piano .wk.on .lip { fill: var(--key-on-3); }
-#piano .wk.on { transform: scaleY(.985); }
 #piano .bk.on .body { fill: url(#pkBon); }
 #piano .bk.on .top { fill: url(#pkBont); }
-#piano .bk.on { transform: scaleY(.97); filter: none; }
+#piano .on .glow { opacity: 1; }
 #piano .wk.next .body { fill: url(#pkWnx); }
 #piano .bk.next .top { fill: url(#pkBnx); }
+/* ربع تون: دايرة حمرا صغيرة على المفتاح */
+#piano .on.q .qt { opacity: 1; fill: #e5383b; stroke: #fff; stroke-width: 1.5; }
 #piano text { pointer-events: none; font-family: var(--font); }
-#piano .kl { fill: #2a2a30; font-weight: 600; }
-#piano .kl2 { fill: #7a7670; }
-#piano .bl { fill: #d8d8de; }
-#piano .kt { fill: #9c6f1f; }
-#piano .bk .kt { fill: var(--accent-2); }
-#piano .qb { fill: #1b1304; stroke: var(--accent); stroke-width: 1.5; }
-#piano .qbt { fill: var(--accent-2); font-weight: 700; }
+#piano .kl { fill: #3a3a40; font-weight: 600; }
+#piano .kl .oct { fill: #8a8a90; }
+#piano .kl2 { fill: #8a857c; }
+#piano .on text { fill: #5a3d05; }
 
 .plot-tools { display: flex; align-items: center; gap: 6px; padding: 6px 12px; }
 .plot-wrap { flex: 1; overflow-x: auto; overflow-y: hidden; direction: ltr; margin: 0 8px 8px; border-radius: 10px; background: var(--surface2); position: relative; }
