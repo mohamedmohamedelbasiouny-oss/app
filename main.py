@@ -78,6 +78,7 @@ def main() -> int:
     from maqam_app.mobile.server import MobileServer
 
     srv = MobileServer()
+    srv.use_process = True          # التحليل في عملية لوحده عشان الشباك مايهنّجش
     port = srv.start(port=8765, host="127.0.0.1")
     base = f"http://127.0.0.1:{port}"
     url = f"{base}/?t={srv.token}"

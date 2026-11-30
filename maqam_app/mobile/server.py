@@ -115,6 +115,8 @@ class MobileServer:
                     "title": ""}
         self._cancel = False
         self._job_thread: threading.Thread | None = None
+        # التحليل في عملية منفصلة (البرنامج الحقيقي)؛ الاختبارات بتشغّله في نفس العملية
+        self.use_process = False
 
     # ------------------------------------------------------------ تشغيل / إيقاف
     @property
@@ -316,7 +318,22 @@ class MobileServer:
 
         settings = self.settings_provider() if self.settings_provider else self.current_settings()
         try:
-            if is_url:
+            if self.use_process:
+                from .. import worker
+                try:
+                    res = worker.run_analysis(source, is_url, settings, progress,
+                                              cancel=lambda: self._cancel)
+                except worker.Cancelled:
+                    raise Cancelled()
+                except worker.WorkerError as e:
+                    try:
+                        with open(paths.user_data_dir() / "errors.log", "a",
+                                  encoding="utf-8") as f:
+                            f.write("[worker] " + e.tb + "\n" + "-" * 60 + "\n")
+                    except Exception:
+                        pass
+                    raise RuntimeError(str(e)) from None
+            elif is_url:
                 res = analyze_url(source, settings, progress, cancel=lambda: self._cancel)
             else:
                 res = analyze_file(source, settings, progress, cancel=lambda: self._cancel)

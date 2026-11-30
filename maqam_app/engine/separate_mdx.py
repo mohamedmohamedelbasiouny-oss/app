@@ -110,7 +110,10 @@ class MdxSeparator:
         if not path.exists():
             raise FileNotFoundError(f"موديل الفصل مش موجود: {path}")
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = threads or max(1, os.cpu_count() or 1)
+        opts.intra_op_num_threads = threads or max(1, (os.cpu_count() or 2) - 1)
+        # DirectML لازمله الإعدادين دول، وإلا ممكن يفشل أو يبقى بطيء جدًا
+        opts.enable_mem_pattern = False
+        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         self.providers = providers or available_providers()
         try:

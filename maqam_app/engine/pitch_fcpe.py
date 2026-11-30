@@ -27,7 +27,7 @@ class FcpePitch:
 
         d = Path(model_dir)
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = max(1, os.cpu_count() or 1)
+        opts.intra_op_num_threads = max(1, (os.cpu_count() or 2) - 1)
         self.session = ort.InferenceSession(str(d / "fcpe.onnx"), sess_options=opts,
                                             providers=providers or ["CPUExecutionProvider"])
         self.mel_basis = np.load(d / "fcpe_mel_basis.npy").astype(np.float32)   # (128, 513)
