@@ -3,33 +3,92 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#141416">
+<meta name="theme-color" content="#0b0b0c">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="المقامات">
+<meta name="apple-mobile-web-app-title" content="MMB-piano">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="/icon.png">
-<title>محلل المقامات</title>
+<title>MMB-piano</title>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+<!-- تدرّج الدهبي بتاع اللوجو — الأيقونات كلها بتتلون بيه -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="2" y1="4" x2="22" y2="20">
+      <stop offset="0" stop-color="#f6e58d"/><stop offset=".45" stop-color="#e0b54a"/><stop offset="1" stop-color="#b8862c"/>
+    </linearGradient>
+  </defs>
+</svg>
+
 <header class="topbar">
-  <div class="brand"><span class="logo" id="logo"></span><span>محلل المقامات</span></div>
+  <div class="brand"><img src="/logo.png" alt="" class="logo-img"><span>MMB<b>-piano</b></span></div>
   <button class="btn" id="btnOpen" title="فتح ملف أغنية (Ctrl+O)"></button>
   <div class="urlbox">
     <span class="url-ic" id="urlIc"></span>
-    <input id="url" type="url" dir="ltr" placeholder="الصق لينك يوتيوب أو أي لينك أغنية…" autocomplete="off" spellcheck="false">
+    <input id="url" type="url" dir="ltr" placeholder="الصق لينك يوتيوب…" autocomplete="off" spellcheck="false">
     <button class="btn accent" id="btnUrl"></button>
   </div>
   <div class="spacer"></div>
   <div class="menu" id="exportMenu">
-    <button class="btn" id="btnExport" disabled></button>
+    <button class="btn ghost" id="btnExport" disabled></button>
     <div class="menu-pop" id="exportPop" hidden></div>
   </div>
-  <button class="btn icon-only" id="btnSettings" title="الإعدادات"></button>
+  <button class="btn ghost icon-only" id="btnSide" title="إظهار/إخفاء لوحة التحليل"></button>
+  <button class="btn ghost icon-only" id="btnSettings" title="الإعدادات"></button>
 </header>
 
 <main class="ws" id="ws">
+  <section class="pane center" id="center">
+    <div class="center-head" id="centerHead" hidden>
+      <div class="song">
+        <div class="song-title" id="songTitle"></div>
+        <div class="chips" id="chips"></div>
+      </div>
+      <div class="seg" id="viewSeg">
+        <button data-view="practice" class="on"></button>
+        <button data-view="plot"></button>
+      </div>
+    </div>
+
+    <div class="view practice" id="viewPractice" hidden>
+      <div class="score-wrap" id="scoreWrap">
+        <div id="score"></div>
+        <div id="cursor"></div>
+      </div>
+      <div class="splitter h" id="splitPiano" title="اسحب لتكبير/تصغير البيانو"></div>
+      <div class="piano-wrap" id="pianoWrap">
+        <div class="now-note" id="nowNote"></div>
+        <svg id="piano" preserveAspectRatio="none"></svg>
+      </div>
+    </div>
+
+    <div class="view plot" id="viewPlot" hidden>
+      <div class="plot-tools"><span class="dim">دوس على أي مكان يشتغل من عنده • Ctrl + عجلة الماوس للتكبير</span>
+        <div class="spacer"></div>
+        <button class="btn ghost icon-only sm" id="zOut"></button><button class="btn ghost icon-only sm" id="zIn"></button></div>
+      <div class="plot-wrap" id="plotWrap"><canvas id="plot"></canvas></div>
+    </div>
+
+    <div class="empty" id="empty">
+      <img src="/logo.png" alt="" class="empty-logo">
+      <div class="empty-title">اسحب ملف الأغنية هنا</div>
+      <div class="dim">أي صيغة صوت أو فيديو — أو الصق لينك يوتيوب فوق</div>
+      <button class="btn accent lg" id="btnOpen2"></button>
+    </div>
+
+    <div class="progress" id="progress" hidden>
+      <div class="spin" id="spin"></div>
+      <div class="p-title" id="pTitle">جاري التحليل…</div>
+      <div class="bar"><div id="pBar"></div></div>
+      <div class="dim" id="pMsg"></div>
+      <button class="btn" id="btnCancel">إلغاء</button>
+    </div>
+  </section>
+
+  <div class="splitter v" id="splitSide" title="اسحب لتكبير/تصغير اللوحة"></div>
+
   <aside class="pane side" id="side">
     <nav class="tabs" id="sideTabs">
       <button data-tab="maqam" class="on"></button>
@@ -44,74 +103,39 @@
       <section class="tab" id="tab-organ" hidden></section>
     </div>
   </aside>
-  <div class="splitter v" id="splitSide" title="اسحب لتكبير/تصغير اللوحة"></div>
-
-  <section class="pane center" id="center">
-    <div class="center-head" id="centerHead" hidden>
-      <div class="song">
-        <div class="song-title" id="songTitle"></div>
-        <div class="chips" id="chips"></div>
-      </div>
-      <div class="seg" id="viewSeg">
-        <button data-view="practice" class="on"></button>
-        <button data-view="plot"></button>
-      </div>
-    </div>
-
-    <div class="view practice" id="viewPractice" hidden>
-      <div class="score-head" id="scoreHead"></div>
-      <div class="score-wrap" id="scoreWrap">
-        <div id="score"></div>
-        <div id="cursor"></div>
-      </div>
-      <div class="splitter h" id="splitPiano" title="اسحب لتكبير/تصغير البيانو"></div>
-      <div class="piano-wrap" id="pianoWrap">
-        <div class="now-note" id="nowNote"></div>
-        <svg id="piano" preserveAspectRatio="none"></svg>
-      </div>
-    </div>
-
-    <div class="view plot" id="viewPlot" hidden>
-      <div class="plot-tools"><span class="dim">دوس على أي مكان يشتغل من عنده • عجلة الماوس للزوم</span>
-        <div class="spacer"></div>
-        <button class="btn icon-only sm" id="zOut"></button><button class="btn icon-only sm" id="zIn"></button></div>
-      <div class="plot-wrap" id="plotWrap"><canvas id="plot"></canvas></div>
-    </div>
-
-    <div class="empty" id="empty">
-      <div class="empty-ic" id="emptyIc"></div>
-      <div class="empty-title">اسحب ملف الأغنية هنا</div>
-      <div class="dim">MP3 • WAV • M4A • FLAC • OGG • OPUS • AAC • WMA … وملفات الفيديو كمان<br>أو الصق لينك يوتيوب فوق</div>
-      <button class="btn accent lg" id="btnOpen2"></button>
-    </div>
-
-    <div class="progress" id="progress" hidden>
-      <div class="spin" id="spin"></div>
-      <div class="p-title" id="pTitle">جاري التحليل…</div>
-      <div class="bar"><div id="pBar"></div></div>
-      <div class="dim" id="pMsg"></div>
-      <button class="btn" id="btnCancel">إلغاء</button>
-    </div>
-  </section>
 </main>
 
 <footer class="player" id="player">
-  <button class="btn icon-only" id="pBack" title="رجوع 5 ثواني"></button>
-  <button class="btn accent round" id="pPlay" title="تشغيل / إيقاف (مسافة)"></button>
-  <button class="btn icon-only" id="pFwd" title="قدّام 5 ثواني"></button>
-  <span class="time" id="pTime">0:00 / 0:00</span>
-  <input type="range" id="seek" min="0" max="1000" value="0" dir="ltr">
-  <div class="loop">
-    <button class="btn sm" id="loopA" title="بداية التكرار">A</button>
-    <button class="btn sm" id="loopB" title="نهاية التكرار">B</button>
-    <button class="btn icon-only sm" id="loopT" title="تكرار المقطع"></button>
+  <div class="transport">
+    <button class="btn ghost icon-only" id="pBack" title="رجوع 5 ثواني (←)"></button>
+    <button class="btn accent round" id="pPlay" title="تشغيل / إيقاف (مسافة)"></button>
+    <button class="btn ghost icon-only" id="pFwd" title="قدّام 5 ثواني (→)"></button>
   </div>
-  <select id="stemSel" title="تسمع إيه"></select>
-  <select id="speedSel" title="السرعة (من غير ما الطبقة تتغير)">
-    <option value="0.5">×0.5</option><option value="0.6">×0.6</option><option value="0.75">×0.75</option>
-    <option value="0.9">×0.9</option><option value="1" selected>×1</option><option value="1.1">×1.1</option>
-  </select>
-  <span class="vol"><span id="volIc"></span><input type="range" id="vol" min="0" max="100" value="85" dir="ltr"></span>
+  <div class="seekbox">
+    <span class="time" id="pCur">0:00</span>
+    <input type="range" class="slider" id="seek" min="0" max="1000" value="0" dir="ltr">
+    <span class="time" id="pDur">0:00</span>
+  </div>
+  <div class="mixbox">
+    <label class="mix"><span>اللحن</span>
+      <select id="leadSel" title="اللحن بيتعزف بأنهي صوت">
+        <option value="piano">بيانو</option><option value="strings">وتريات</option>
+        <option value="accordion">أكورديون</option><option value="none">بدون</option>
+      </select></label>
+    <label class="mix"><span>تحته</span>
+      <select id="bgSel" title="تسمع إيه تحت اللحن"></select></label>
+    <label class="mix"><span>السرعة</span>
+      <select id="speedSel" title="السرعة (من غير ما الطبقة تتغير)">
+        <option value="0.5">×0.5</option><option value="0.6">×0.6</option><option value="0.75">×0.75</option>
+        <option value="0.9">×0.9</option><option value="1" selected>×1</option><option value="1.1">×1.1</option>
+      </select></label>
+  </div>
+  <div class="loop">
+    <button class="btn ghost sm" id="loopA" title="بداية التكرار">A</button>
+    <button class="btn ghost sm" id="loopB" title="نهاية التكرار">B</button>
+    <button class="btn ghost icon-only sm" id="loopT" title="تكرار المقطع"></button>
+  </div>
+  <span class="vol"><span id="volIc"></span><input type="range" class="slider" id="vol" min="0" max="100" value="85" dir="ltr"></span>
   <audio id="au" preload="auto" playsinline></audio>
 </footer>
 
@@ -120,21 +144,19 @@
     <h3>الإعدادات</h3>
     <label class="row"><input type="checkbox" id="setAI"> فصل صوت المطرب بالذكاء الاصطناعي (موصى به)</label>
     <label class="col">موديل فصل الصوت
-      <select id="setSep"><option value="best">MelBand RoFormer — الأدق (موصى به، أبطأ شوية)</option><option value="fast">MDX-Net — أسرع، أقل دقة</option></select></label>
-    <label class="col">استخراج اللحن
-      <select id="setEngine"><option value="auto">FCPE — دقيق وسريع (موصى به)</option><option value="pyin">pYIN (احتياطي)</option></select></label>
+      <select id="setSep"><option value="best">MelBand RoFormer — الأدق (موصى به)</option><option value="fast">MDX-Net — أسرع</option></select></label>
+    <label class="col">التقاط النغمة
+      <select id="setEngine"><option value="auto">FCPE + SwiftF0 مع بعض — الأدق (موصى به)</option><option value="fcpe">FCPE لوحده</option><option value="pyin">pYIN (احتياطي)</option></select></label>
     <label class="col">مصدر اللحن
       <select id="setSrc">
-        <option value="auto">تلقائي (صوت المطرب، ولو مافيش غُنا → الآلات)</option>
+        <option value="auto">تلقائي (صوت المطرب، ولو الغُنا قليل → الآلات)</option>
         <option value="vocals">صوت المطرب بس</option>
         <option value="instruments">الآلات بس</option>
         <option value="mix">الأغنية كاملة من غير فصل</option>
       </select></label>
-    <label class="col">ألوان البرنامج
+    <label class="col">الألوان
       <select id="setTheme">
-        <option value="midnight">ليلي أزرق</option>
-        <option value="gold">ذهبي دافي</option>
-        <option value="emerald">زمردي</option>
+        <option value="mmb">غامق — دهبي (MMB)</option>
         <option value="light">فاتح</option>
       </select></label>
     <div class="dim" id="setDevice"></div>

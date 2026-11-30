@@ -14,7 +14,8 @@ for pkg in ("librosa", "yt_dlp_ejs", "lazy_loader", "resampy", "verovio", "webvi
         datas += collect_data_files(pkg)
     except Exception:
         pass
-datas += [(str(PKG / "icon.ico"), "packaging"), (str(PKG / "icon.png"), "packaging")]
+datas += [(str(PKG / "icon.ico"), "packaging"), (str(PKG / "icon.png"), "packaging"),
+          (str(PKG / "logo_mark.png"), "packaging")]
 datas += [(str(ROOT / "maqam_app" / "web"), "maqam_app/web")]
 datas += [(str(ROOT / "maqam_app" / "data"), "maqam_app/data")]
 if (PKG / "models").exists():
@@ -55,7 +56,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="MaqamAnalyzer",
+    name="MMB-piano",
     debug=False,
     strip=False,
     upx=False,
@@ -68,5 +69,5 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name="MaqamAnalyzer",
+    name="MMB-piano",
 )

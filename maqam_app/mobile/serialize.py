@@ -58,7 +58,7 @@ def result_to_json(res: AnalysisResult) -> dict:
     grid = []
     for idx in range(int(math.floor((c_min + 900) / 50)), int(math.ceil((c_max + 900) / 50)) + 1):
         nn = name_from_index(idx)
-        grid.append({"c": qt_index_to_cents(idx), "label": f"{nn.solfege} {nn.western}",
+        grid.append({"c": qt_index_to_cents(idx), "label": nn.western, "ar": nn.solfege,
                      "scale": (idx % 24) in scale_pcs, "tonic": idx % 24 == b.tonic,
                      "qt": nn.quarter_tone})
     r = res.rhythm
@@ -113,10 +113,9 @@ def result_to_json(res: AnalysisResult) -> dict:
         "melody": _melody(res),
         "grid": grid,
         "c_min": c_min, "c_max": c_max,
-        "stems": [{"key": k, "label": STEM_LABELS[k]}
-                  for k in ("mix", "piano_song", "piano_band", "piano", "vocals",
-                            "instruments", "drums")
-                  if k in res.playback],
+        "leads": [k for k in ("piano", "strings", "accordion") if f"lead_{k}" in res.playback],
+        "bgs": [k for k, f in (("mix", "mix"), ("instruments", "instruments"), ("band", "band_strings"),
+                               ("vocals", "vocals"), ("drums", "drums")) if f in res.playback],
         "score": _score(res),
         "override": bool(getattr(res, "user_override", False)),
         "maqam_list": _maqam_list(),
@@ -147,7 +146,7 @@ def _score(res):
         notes.append({"s": round(n.start, 3), "e": round(n.end, 3), "ids": n.ids,
                       "key": midi, "bend": int(round(bend)), "solfege": nn.solfege,
                       "western": nn.western})
-    return {"pages": len(sc.svg_pages), "bpm": round(sc.bpm), "meter": sc.meter,
+    return {"pages": len(sc.svg_pages), "strip": bool(getattr(sc, "strip_svg", "")), "bpm": round(sc.bpm), "meter": sc.meter,
             "notes": notes}
 
 

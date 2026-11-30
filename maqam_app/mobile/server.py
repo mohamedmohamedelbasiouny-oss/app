@@ -224,9 +224,45 @@ class MobileServer:
         return {"ok": True, "path": str(out)}
 
     STEM_FILE_NAMES = {"vocals": "صوت المطرب", "instruments": "الموسيقى من غير المطرب",
-                       "drums": "الإيقاع", "piano": "البيانو (اللحن)",
-                       "piano_band": "البيانو + الموسيقى", "piano_song": "البيانو + الأغنية كاملة",
-                       "mix": "الأغنية الأصلية"}
+                       "drums": "الإيقاع", "lead_piano": "اللحن - بيانو",
+                       "lead_strings": "اللحن - وتريات", "lead_accordion": "اللحن - أكورديون",
+                       "band_strings": "الموسيقى - وتريات", "mix": "الأغنية الأصلية"}
+
+    # ------------------------------------------------------------ خلط اللحن مع الخلفية
+    LEAD_KEYS = {"piano": "lead_piano", "strings": "lead_strings", "accordion": "lead_accordion"}
+    BG_KEYS = {"mix": "mix", "instruments": "instruments", "vocals": "vocals", "drums": "drums",
+               "band": "band_strings"}
+    BG_GAIN = {"mix": 0.55, "instruments": 0.5, "vocals": 0.6, "drums": 0.55, "band": 0.5}
+    _combo_lock = threading.Lock()
+
+    def combo_source(self, lead: str, bg: str) -> Path | None:
+        """اللحن (بيانو/وتريات/أكورديون) فوق خلفية (الأغنية/الموسيقى/...) — ملف واحد بيتعمل
+        مرة واحدة ويتحفظ، فالتبديل بعد كده فوري."""
+        from ..melody_synth import mix_tracks
+
+        with self.lock:
+            res = self.result
+        if res is None:
+            return None
+        lk = self.LEAD_KEYS.get(lead)
+        bk = self.BG_KEYS.get(bg)
+        lp = res.playback.get(lk) if lk else None
+        bp = res.playback.get(bk) if bk else None
+        if lp and not Path(lp).exists():
+            lp = None
+        if bp and not Path(bp).exists():
+            bp = None
+        if lp is None and bp is None:
+            return None
+        if lp is None or bp is None:
+            return Path(lp or bp)
+        key = f"combo_{lead}_{bg}"
+        out = Path(lp).parent / f"{key}.wav"
+        with self._combo_lock:
+            if not (out.exists() and out.stat().st_mtime >= Path(lp).stat().st_mtime):
+                mix_tracks([(Path(bp), self.BG_GAIN.get(bg, 0.5)), (Path(lp), 0.85)], out)
+        res.playback[key] = out
+        return out
 
     def _save_stems(self, res, folder: Path, fmt: str) -> dict:
         """كل المسارات (المطرب، الموسيقى، الإيقاع، البيانو…) في فولدر واحد — WAV أو MP3."""
@@ -393,9 +429,9 @@ class MobileServer:
     # ------------------------------------------------------------ الصوت (AAC للآيفون)
     _audio_lock = threading.Lock()
 
-    def _prepare_audio(self, res, stem: str) -> Path | None:
+    def _prepare_audio(self, res, stem: str, src: Path | None = None) -> Path | None:
         """Safari على الآيفون بيشغّل WAV، بس AAC أصغر بكتير على الواي فاي."""
-        src = res.playback.get(stem)
+        src = src or res.playback.get(stem)
         if not src or not Path(src).exists():
             return None
         out = paths.cache_dir() / f"m_{Path(src).parent.name}_{Path(src).stem}.m4a"
@@ -416,12 +452,13 @@ class MobileServer:
             tmp.replace(out)
             return out
 
-    def audio_file(self, stem: str) -> Path | None:
+    def audio_file(self, lead: str, bg: str, aac: bool) -> Path | None:
+        src = self.combo_source(lead, bg)
+        if src is None or not aac:
+            return src
         with self.lock:
             res = self.result
-        if res is None:
-            return None
-        return self._prepare_audio(res, stem)
+        return self._prepare_audio(res, src.stem, src) if res is not None else src
 
 
 # ====================================================================== HTTP
@@ -442,7 +479,7 @@ def _prune_uploads(keep: int = 3) -> None:
 
 def _make_handler(srv: MobileServer):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "MaqamAnalyzer"
+        server_version = "MMB-piano"
         protocol_version = "HTTP/1.1"
 
         def log_message(self, fmt, *args):  # من غير كتابة على الكونسول
@@ -576,13 +613,18 @@ def _make_handler(srv: MobileServer):
                 return self._send(200, f.read_bytes(), _MIME.get(f.suffix, "application/octet-stream"))
             if p == "/manifest.webmanifest":
                 man = {
-                    "name": APP_NAME, "short_name": "المقامات", "dir": "rtl", "lang": "ar",
+                    "name": APP_NAME, "short_name": "MMB-piano", "dir": "rtl", "lang": "ar",
                     "start_url": f"/?t={srv.token}", "display": "standalone",
-                    "background_color": "#161618", "theme_color": "#161618",
+                    "background_color": "#0b0b0c", "theme_color": "#0b0b0c",
                     "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png"}],
                 }
                 return self._send(200, json.dumps(man, ensure_ascii=False).encode("utf-8"),
                                   "application/manifest+json")
+            if p == "/logo.png":
+                lg = paths.resource_dir() / "packaging" / "logo_mark.png"
+                if lg.exists():
+                    return self._send_file(lg, "image/png")
+                return self._send(404, b"", "text/plain")
             if p in ("/icon.png", "/apple-touch-icon.png"):
                 ic = paths.resource_dir() / "packaging" / "icon.png"
                 if ic.exists():
@@ -598,6 +640,12 @@ def _make_handler(srv: MobileServer):
                 if data is None:
                     return self._json({"error": "no result"}, 404)
                 return self._send(200, data, "application/json; charset=utf-8")
+            if p == "/api/score/strip.svg":
+                with srv.lock:
+                    sc = getattr(srv.result, "score", None) if srv.result is not None else None
+                if sc is None or not getattr(sc, "strip_svg", ""):
+                    return self._json({"error": "no score"}, 404)
+                return self._send(200, sc.strip_svg.encode("utf-8"), "image/svg+xml")
             m = re.fullmatch(r"/api/score/(\d+)\.svg", p)
             if m:
                 with srv.lock:
@@ -606,16 +654,12 @@ def _make_handler(srv: MobileServer):
                 if sc is None or not (0 <= k < len(sc.svg_pages)):
                     return self._json({"error": "no score"}, 404)
                 return self._send(200, sc.svg_pages[k].encode("utf-8"), "image/svg+xml")
-            m = re.fullmatch(r"/api/audio/(mix|vocals|instruments|drums|piano|piano_band|piano_song)\.m4a", p)
+            m = re.fullmatch(r"/api/audio/(none|piano|strings|accordion)__"
+                             r"(none|mix|instruments|vocals|drums|band)\.m4a", p)
             if m:
-                if self.client_address[0] in ("127.0.0.1", "::1") and "aac" not in self._query():
-                    # على نفس الجهاز: نشغّل الـ WAV على طول من غير أي تحويل — التبديل فوري
-                    with srv.lock:
-                        res = srv.result
-                    src = res.playback.get(m.group(1)) if res is not None else None
-                    if src and Path(src).exists():
-                        return self._send_file(Path(src), "audio/wav")
-                f = srv.audio_file(m.group(1))
+                # على نفس الجهاز: WAV على طول من غير أي تحويل — التبديل فوري
+                local = self.client_address[0] in ("127.0.0.1", "::1") and "aac" not in self._query()
+                f = srv.audio_file(m.group(1), m.group(2), aac=not local)
                 if not f:
                     return self._json({"error": "no audio"}, 404)
                 ctype = "audio/mp4" if f.suffix == ".m4a" else "audio/wav"

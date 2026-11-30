@@ -47,6 +47,7 @@ class Score:
     offset_s: float                 # بداية الشبكة
     key_sig: str
     mei: str = ""
+    strip_svg: str = ""             # سطر واحد طويل لوضع التمرين
 
     def note_at(self, t: float) -> ScoreNote | None:
         lo, hi = 0, len(self.notes) - 1
@@ -74,8 +75,12 @@ class Score:
 # ---------------------------------------------------------------- التكميم
 
 def quantize(notes, bpm: float, offset_s: float = 0.0, min_conf: float = 0.45,
-             grid_per_beat: int = 4) -> tuple[list[tuple[int, int, int]], float]:
-    """يرجع [(بداية بالوحدات، الطول بالوحدات، الدرجة)] و طول الوحدة بالثواني."""
+             grid_per_beat: int = 4, with_times: bool = False):
+    """يرجع [(بداية بالوحدات، الطول بالوحدات، الدرجة)] و طول الوحدة بالثواني.
+
+    with_times: كل نوتة معاها كمان (البداية الحقيقية، النهاية الحقيقية) بالثواني — عشان
+    الكيبورد وصوت البيانو يمشوا مع الغُنا بالظبط مش مع الشبكة المقرّبة.
+    """
     bpm = bpm if bpm and 30 < bpm < 260 else 90.0
     unit = 60.0 / bpm / grid_per_beat
     out: list[list[int]] = []
@@ -94,20 +99,24 @@ def quantize(notes, bpm: float, offset_s: float = 0.0, min_conf: float = 0.45,
             prev = out[-1]
             if prev[2] == n.index:          # نفس النوتة → نكمّلها
                 prev[1] = max(prev[1], e - prev[0])
+                prev[4] = max(prev[4], n.end)
                 continue
             if s <= prev[0]:                 # النوتة الجديدة بتبدأ في نفس الخانة
                 if (e - s) > prev[1]:
-                    out[-1] = [s, e - s, n.index]
+                    out[-1] = [s, e - s, n.index, n.start, n.end]
                 continue
             prev[1] = s - prev[0]
-        out.append([s, e - s, n.index])
+        out.append([s, e - s, n.index, float(n.start), float(n.end)])
     # دمج نوتات متتالية بنفس الدرجة بينهم فراغ خانة واحدة أو أقل (نَفَس/فيبراتو)
-    merged: list[list[int]] = []
+    merged: list[list] = []
     for ev in out:
         if merged and merged[-1][2] == ev[2] and ev[0] - (merged[-1][0] + merged[-1][1]) <= 0:
             merged[-1][1] = ev[0] + ev[1] - merged[-1][0]
+            merged[-1][4] = max(merged[-1][4], ev[4])
         else:
             merged.append(ev)
+    if not with_times:
+        return [tuple(x[:3]) for x in merged], unit
     return [tuple(x) for x in merged], unit
 
 
@@ -137,6 +146,8 @@ def tidy_events(events, max_gap: int = 4, window: int = 15):
     for e in ev:
         if out and out[-1][2] == e[2] and out[-1][0] + out[-1][1] >= e[0]:
             out[-1][1] = e[0] + e[1] - out[-1][0]
+            if len(e) > 4:
+                out[-1][4] = max(out[-1][4], e[4])
         else:
             out.append(e)
     return [tuple(e) for e in out]
@@ -289,7 +300,9 @@ def build_mei(events, meter: str, key_sig: str, key_map: dict[str, str], bpm: fl
     return mei, ids
 
 
-def render_svg(mei: str, page_width: int = 1500, scale: int = 40) -> list[str]:
+def render_svg(mei: str, page_width: int = 1500, scale: int = 40,
+               horizontal: bool = False) -> list[str]:
+    """horizontal: سطر واحد طويل (للتمرين: النوتة بتمشي بنعومة من غير ما تنط من سطر لسطر)."""
     import verovio
 
     tk = verovio.toolkit()
@@ -298,8 +311,10 @@ def render_svg(mei: str, page_width: int = 1500, scale: int = 40) -> list[str]:
     except Exception:
         pass
     tk.setOptions({
-        "pageWidth": page_width, "pageHeight": 60000, "adjustPageHeight": True,
-        "scale": scale, "breaks": "auto", "header": "none", "footer": "none",
+        "pageWidth": 100000 if horizontal else page_width, "pageHeight": 60000,
+        "adjustPageHeight": True, "adjustPageWidth": horizontal,
+        "scale": scale, "breaks": "none" if horizontal else "auto",
+        "header": "none", "footer": "none",
         "svgViewBox": True, "spacingSystem": 4, "pageMarginTop": 30,
         "pageMarginBottom": 40, "pageMarginLeft": 40, "pageMarginRight": 40,
     })
@@ -320,8 +335,9 @@ def build_score(res, page_width: int = 1500, render: bool = True) -> Score:
         while offset > first:
             offset -= cycle_s
         offset = max(offset, -cycle_s)
-    events, unit_s = quantize(res.notes, bpm, offset)
-    events = tidy_events(events)
+    timed, unit_s = quantize(res.notes, bpm, offset, with_times=True)
+    timed = tidy_events(timed)
+    events = [tuple(e[:3]) for e in timed]
     best = res.maqam.global_best
     key_sig, key_map = _key_signature(best.scale_pcs())
     idxs = [e[2] for e in events]
@@ -329,12 +345,26 @@ def build_score(res, page_width: int = 1500, render: bool = True) -> Score:
     clef_down = bool(idxs) and float(np.median(idxs)) < -6
     mei, idmap = build_mei(events, meter, key_sig, key_map, bpm, res.title, clef_down)
     svgs = render_svg(mei, page_width) if render else []
+    strip = ""
+    if render:
+        try:
+            strip = render_svg(mei, horizontal=True)[0]
+        except Exception:
+            strip = ""
+    # التوقيت الحقيقي للغُنا (مش المقرّب على الشبكة): الكيبورد وصوت البيانو بيمشوا عليه
     notes = []
-    for k, (s, d, idx) in enumerate(events):
-        start = offset + s * unit_s
-        notes.append(ScoreNote(start=start, end=start + d * unit_s, index=idx,
-                               ids=idmap.get(k, [])))
-    return Score(notes=notes, svg_pages=svgs, bpm=bpm, meter=meter, unit_s=unit_s,
+    for k, e in enumerate(timed):
+        s, d, idx, rs, re_ = e
+        nxt = timed[k + 1][3] if k + 1 < len(timed) else None
+        start = max(rs, notes[-1].end if notes else rs)
+        end = re_
+        if nxt is not None:
+            if nxt - end < 0.25:          # فاصل صغير (نَفَس) → النوتة تكمّل للي بعدها
+                end = nxt
+            end = min(end, nxt)
+        end = max(end, start + 0.05)
+        notes.append(ScoreNote(start=start, end=end, index=idx, ids=idmap.get(k, [])))
+    return Score(notes=notes, svg_pages=svgs, strip_svg=strip, bpm=bpm, meter=meter, unit_s=unit_s,
                  offset_s=offset, key_sig=key_sig, mei=mei)
 
 

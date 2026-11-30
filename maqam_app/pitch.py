@@ -119,9 +119,101 @@ def librosa_resample_16k(y: np.ndarray, sr: int) -> np.ndarray:
     return y if sr == 16000 else librosa.resample(y, orig_sr=sr, target_sr=16000, res_type="soxr_hq")
 
 
+def swift_available() -> bool:
+    from .engine import pitch_swift
+    return pitch_swift.available()
+
+
+def _local_median(c: np.ndarray, ok: np.ndarray, win: int) -> np.ndarray:
+    """وسيط النغمة حوالين كل frame (من الفريمات المضمونة بس) — مرجع لتصحيح الأوكتاف."""
+    idx = np.flatnonzero(ok)
+    out = np.full(len(c), np.nan)
+    if len(idx) == 0:
+        return out
+    vals = c[idx]
+    # وسيط متحرك على الفريمات المضمونة، وبعدين نمدّه على باقي الفريمات
+    k = max(3, min(len(vals), win) | 1)
+    med = median_filter(vals, size=k, mode="nearest")
+    pos = np.searchsorted(idx, np.arange(len(c))).clip(0, len(idx) - 1)
+    return med[pos]
+
+
+def track_ensemble(y: np.ndarray, sr: int, progress: ProgressCB | None = None) -> PitchTrack:
+    """FCPE + SwiftF0 مع بعض.
+
+    - الاتنين متفقين (أقل من 60 سنت) → النغمة مضمونة (بناخد FCPE لأنه أدق في السنتات).
+    - مختلفين أوكتاف → بناخد الأقرب لخط اللحن حواليه.
+    - مختلفين بأي شكل تاني → غالبًا آلة هربت في صوت المطرب → بنشيلها.
+    - واحد بس سامع نغمة → بناخدها لو ثقته عالية جدًا بس.
+    وبعدين: أي نغمة بعيدة عن خط اللحن بأوكتاف بترجع للأوكتاف الصح.
+    """
+    from . import paths
+    from .engine.pitch_fcpe import FcpePitch
+    from .engine.pitch_swift import SwiftF0
+
+    if progress:
+        progress(0.05, "استخراج اللحن (FCPE + SwiftF0)…")
+    times, f0_f, conf_f = FcpePitch(paths.models_dir()).track(
+        y, sr, (lambda f, m: progress(0.05 + 0.6 * f, m)) if progress else None)
+    if progress:
+        progress(0.7, "استخراج اللحن — مقارنة محركين عشان الدقة…")
+    ts, f0_s, conf_s = SwiftF0().track(y, sr, FMIN, FMAX)
+
+    cf01 = np.clip(conf_f / 0.6, 0, 1)
+    gate = _rms_gate(librosa_resample_16k(y, sr), 16000, 160, len(f0_f))
+    vf = gate & np.isfinite(f0_f) & (f0_f > 0) & (cf01 >= 0.25)
+    # SwiftF0 كل 16 ملي → أقرب frame لتوقيتات FCPE (من غير ما نخلط صوت بسكوت)
+    j = np.clip(np.round(times / (ts[1] - ts[0] if len(ts) > 1 else 0.016)).astype(int), 0,
+                max(0, len(f0_s) - 1))
+    fs = f0_s[j] if len(f0_s) else np.full(len(times), np.nan)
+    cs = conf_s[j] if len(conf_s) else np.zeros(len(times))
+    vs = gate & (cs >= 0.5) & (fs > 0)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        c_f = 1200 * np.log2(np.where(vf, f0_f, np.nan) / 440.0)
+        c_s = 1200 * np.log2(np.where(vs, fs, np.nan) / 440.0)
+    d = c_f - c_s
+    agree = vf & vs & (np.abs(d) < 60)
+    octave = vf & vs & ~agree & (np.abs(np.abs(d) - 1200) < 90)
+    only_f = vf & ~vs & (cf01 >= 0.65)
+    only_s = vs & ~vf & (cs >= 0.85)
+
+    ref = _local_median(c_f, agree, win=301)          # ~3 ثواني من النغمات المضمونة
+    out = np.full(len(times), np.nan)
+    conf = np.zeros(len(times))
+    out[agree] = c_f[agree]
+    conf[agree] = np.maximum(cf01[agree], cs[agree])
+    pick_f = np.abs(c_f - ref) <= np.abs(c_s - ref)
+    o = octave & np.isfinite(ref)
+    out[o] = np.where(pick_f[o], c_f[o], c_s[o])
+    conf[o] = 0.55
+    out[only_f] = c_f[only_f]
+    conf[only_f] = 0.7 * cf01[only_f]
+    out[only_s] = c_s[only_s]
+    conf[only_s] = 0.7 * cs[only_s]
+
+    # تصحيح الأوكتاف: أي نغمة بعيدة عن خط اللحن حواليها بأكتر من 9 نص تون → أوكتاف صح (القفزات الحقيقية الكبيرة دي نادرة جدًا في الغُنا)
+    ok = np.isfinite(out)
+    ref2 = _local_median(out, ok & (conf >= 0.5), win=301)
+    dd = out - ref2
+    far = ok & np.isfinite(ref2) & (np.abs(dd) > 900)
+    out[far] -= 1200 * np.round(dd[far] / 1200)
+    still = ok & np.isfinite(ref2) & (np.abs(out - ref2) > 1300)
+    out[still] = np.nan
+
+    f0 = 440.0 * 2 ** (out / 1200)
+    conf = np.where(np.isfinite(f0), conf, 0.0)
+    if progress:
+        progress(1.0, "خلص استخراج اللحن")
+    return PitchTrack(times=times, f0=_clean(f0, conf, 0.2), confidence=conf,
+                      engine="FCPE+SwiftF0")
+
+
 def track(y: np.ndarray, sr: int, engine: str = "auto",
           progress: ProgressCB | None = None) -> PitchTrack:
-    """auto/fcpe = FCPE (الأدق والأسرع)، pyin = احتياطي من غير موديلات."""
-    if engine in ("auto", "fcpe", "crepe", "crepe-tiny") and fcpe_available():
+    """auto = FCPE + SwiftF0 مع بعض (الأدق)، fcpe = FCPE لوحده، pyin = احتياطي من غير موديلات."""
+    if engine in ("auto", "ensemble") and fcpe_available() and swift_available():
+        return track_ensemble(y, sr, progress)
+    if engine in ("auto", "fcpe", "ensemble", "crepe", "crepe-tiny") and fcpe_available():
         return track_fcpe(y, sr, progress)
     return track_pyin(y, sr, progress)

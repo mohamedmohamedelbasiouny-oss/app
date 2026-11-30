@@ -10,7 +10,7 @@ from maqam_app.audio_io import load_audio, AUDIO_EXTENSIONS
 from maqam_app.maqam_db import MAQAMAT
 from maqam_app.maqam_detect import detect
 from maqam_app.notes import qt_index_to_cents
-from maqam_app.pitch import fcpe_available, track_fcpe, track_pyin
+from maqam_app.pitch import fcpe_available, swift_available, track_ensemble, track_fcpe, track_pyin
 from maqam_app.rhythm import IQAAT, analyze as analyze_rhythm
 from maqam_app.transcribe import transcribe
 from maqam_app.tuning import corrected_cents, estimate_tuning
@@ -22,12 +22,15 @@ KNOWN = [0, 4, 8, 10, 14, 18, 22, 7, 21, -3]
 KNOWN_SOLFEGE = ["دو", "ري", "مي", "فا", "صول", "لا", "سي", "مي نص بيمول", "سي نص بيمول",
                  "سي نص بيمول"]
 
-ENGINES = ["pyin"] + (["fcpe"] if fcpe_available() else [])
+ENGINES = ["pyin"] + (["fcpe"] if fcpe_available() else []) + \
+    (["ensemble"] if fcpe_available() and swift_available() else [])
 
 
 def _track(engine, y):
     if engine == "pyin":
         return track_pyin(y, SR)
+    if engine == "ensemble":
+        return track_ensemble(y, SR)
     return track_fcpe(y, SR)
 
 
@@ -190,3 +193,18 @@ def test_joint_tuning_resolves_quarter_tone_offset():
     off, key, _ = joint_tuning_offset(c, conf, transcribe(t, c, conf), 48.0)
     assert key == "bayati"
     assert abs(off - 48) < 6
+
+
+def test_ensemble_removes_octave_jumps():
+    """نغمة غلط بأوكتاف في نص اللحن لازم ترجع للأوكتاف الصح."""
+    if not (fcpe_available() and swift_available()):
+        pytest.skip("الموديلات مش موجودة")
+    from synth import tone
+    parts = []
+    for i in range(12):
+        hz = 220.0 * (2 if i == 6 else 1) * 2 ** ((i % 3) / 12)
+        parts += [tone(hz, 0.5), np.zeros(1500, np.float32)]
+    y = np.concatenate(parts)
+    pt = track_ensemble(y, SR)
+    c = 1200 * np.log2(pt.f0[np.isfinite(pt.f0)] / 440.0)
+    assert np.mean(np.abs(c - np.median(c)) > 900) < 0.02

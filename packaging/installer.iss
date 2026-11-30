@@ -1,12 +1,12 @@
-; Inno Setup — ملف التثبيت لمحلل المقامات
+; Inno Setup — ملف التثبيت لـ MMB-piano
 ; بيتبني بعد PyInstaller:  iscc packaging\installer.iss
 
-#define MyAppName "Maqam Analyzer"
-#define MyAppNameAr "محلل المقامات"
+#define MyAppName "MMB-piano"
+#define MyAppNameAr "MMB-piano"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.1.0"
 #endif
-#define MyAppExe "MaqamAnalyzer.exe"
+#define MyAppExe "MMB-piano.exe"
 
 [Setup]
 AppId={{8C5E2B1A-4F3D-4B7A-9E61-6A2D9C0F7B31}
@@ -14,11 +14,12 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher=Personal
-DefaultDirName={autopf}\MaqamAnalyzer
+DefaultDirName={autopf}\MMB-piano
+UsePreviousAppDir=no
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\Output
-OutputBaseFilename=MaqamAnalyzer-Setup-{#MyAppVersion}
+OutputBaseFilename=MMB-piano-Setup-{#MyAppVersion}
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\{#MyAppExe}
 UninstallDisplayName={#MyAppName}
@@ -40,7 +41,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
 [Files]
-Source: "..\dist\MaqamAnalyzer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\MMB-piano\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; IconFilename: "{app}\{#MyAppExe}"
@@ -49,6 +50,12 @@ Name: "{autodesktop}\{#MyAppNameAr}"; Filename: "{app}\{#MyAppExe}"; IconFilenam
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+
+[InstallDelete]
+; الاختصار القديم (قبل ما الاسم يبقى MMB-piano)
+Type: files; Name: "{autodesktop}\محلل المقامات.lnk"
+Type: files; Name: "{group}\Maqam Analyzer.lnk"
+Type: filesandordirs; Name: "{autopf}\MaqamAnalyzer"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\MaqamAnalyzer\cache"

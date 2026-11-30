@@ -73,13 +73,26 @@ def test_upload_analyze_and_result(server, tmp_path):
     assert res["rhythm"]["name"] == "ملفوف"
     assert res["organ"]["offsets"][4] == 0          # الحجاز على ري مافيهوش سيكا
     assert len(res["notes"]) > 30 and len(res["melody"]["t"]) > 100
-    assert {s["key"] for s in res["stems"]} >= {"mix", "vocals", "drums"}
+    assert set(res["bgs"]) >= {"mix", "vocals", "drums"}
+    assert set(res["leads"]) == {"piano", "strings", "accordion"}
 
 
 def test_audio_local_is_instant_wav(server):
-    r = _req(server, "/api/audio/vocals.m4a", headers={"Range": "bytes=0-11"})
+    r = _req(server, "/api/audio/none__vocals.m4a", headers={"Range": "bytes=0-11"})
     assert r.status == 206 and r.headers["Content-Type"] == "audio/wav"
     assert r.read()[:4] == b"RIFF"
+
+
+def test_audio_combo_lead_over_song(server):
+    """اللحن بالوتريات فوق الأغنية: بيتعمل مرة ويتحفظ، والمرة التانية فورية."""
+    import time
+    for lead in ("piano", "strings", "accordion"):
+        r = _req(server, f"/api/audio/{lead}__mix.m4a", headers={"Range": "bytes=0-11"})
+        assert r.status == 206 and r.headers["Content-Type"] == "audio/wav"
+    t = time.time()
+    _req(server, "/api/audio/strings__mix.m4a", headers={"Range": "bytes=0-11"})
+    assert time.time() - t < 1.0
+    assert _req(server, "/api/audio/accordion__none.m4a", headers={"Range": "bytes=0-11"}).status == 206
 
 
 def test_save_all_stems(server, tmp_path):
@@ -93,14 +106,14 @@ def test_save_all_stems(server, tmp_path):
 
 
 def test_audio_range_for_safari(server):
-    full = _req(server, "/api/audio/mix.m4a?aac=1")
+    full = _req(server, "/api/audio/none__mix.m4a?aac=1")
     assert full.status == 200 and full.headers["Accept-Ranges"] == "bytes"
     data = full.read()
     assert full.headers["Content-Type"] == "audio/mp4" and len(data) > 10_000
-    part = _req(server, "/api/audio/mix.m4a?aac=1", headers={"Range": "bytes=0-1"})
+    part = _req(server, "/api/audio/none__mix.m4a?aac=1", headers={"Range": "bytes=0-1"})
     assert part.status == 206 and part.read() == data[:2]
     assert part.headers["Content-Range"] == f"bytes 0-1/{len(data)}"
-    tail = _req(server, "/api/audio/mix.m4a?aac=1", headers={"Range": "bytes=100-"})
+    tail = _req(server, "/api/audio/none__mix.m4a?aac=1", headers={"Range": "bytes=100-"})
     assert tail.read() == data[100:]
 
 

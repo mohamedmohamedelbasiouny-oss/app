@@ -59,7 +59,7 @@ jobs:
       - name: Self-test the built exe (RoFormer separation + FCPE + score + worker)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "dist\MaqamAnalyzer\MaqamAnalyzer.exe" -ArgumentList "--selftest","selftest.json" -Wait -PassThru
+          $p = Start-Process -FilePath "dist\MMB-piano\MMB-piano.exe" -ArgumentList "--selftest","selftest.json" -Wait -PassThru
           Get-Content selftest.json
           if ($p.ExitCode -ne 0) { throw "Self-test failed with exit code $($p.ExitCode)" }
 
@@ -74,7 +74,7 @@ jobs:
       - name: Upload Setup
         uses: actions/upload-artifact@v4
         with:
-          name: MaqamAnalyzer-Setup
+          name: MMB-piano-Setup
           path: Output/*.exe
           compression-level: 0
           retention-days: 30

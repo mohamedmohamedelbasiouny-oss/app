@@ -133,8 +133,8 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
         melody_y = librosa.resample(audio.mono(), orig_sr=audio.sr, target_sr=ANALYSIS_SR)
     elif src_name == "instruments":
         melody_y = to_analysis(stems.instruments)
-    elif stems.method != "mdx":
-        # الفصل الاحتياطي بيبوّظ صوت المطرب شوية — الجزء اللحني كله أدق للتتبع
+    elif stems.method not in ("mdx", "roformer"):
+        # الفصل الاحتياطي (من غير ذكاء اصطناعي) بيبوّظ صوت المطرب شوية — الجزء اللحني كله أدق للتتبع
         melody_y = to_analysis(stems.vocals + stems.instruments)
         src_name = "harmonic"
     else:
@@ -144,12 +144,16 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
     t2 = time.time()
     pt = track(melody_y, ANALYSIS_SR, settings.pitch_engine, _stage(progress, 0.75, 0.85, cancel))
     voiced_frac = float(np.mean(pt.voiced)) if len(pt.f0) else 0.0
-    if settings.melody_source == "auto" and voiced_frac < 0.12:
-        warnings.append("الأغنية تقريبًا من غير غُنا — حللت لحن الآلات بدل صوت المطرب.")
-        melody_y = to_analysis(stems.instruments)
-        src_name = "instruments"
-        pt = track(melody_y, ANALYSIS_SR, settings.pitch_engine,
-                   _stage(progress, 0.8, 0.85, cancel))
+    if settings.melody_source == "auto" and src_name == "vocals" and voiced_frac < 0.35:
+        # غُنا قليل (أو اللحن معزوف على آلة زي فيديوهات تعليم الأورج): نجرّب لحن الآلات
+        # وناخده لو أوضح بكتير
+        inst_y = to_analysis(stems.instruments)
+        pt_i = track(inst_y, ANALYSIS_SR, settings.pitch_engine,
+                     _stage(progress, 0.8, 0.85, cancel))
+        vi = float(np.mean(pt_i.voiced)) if len(pt_i.f0) else 0.0
+        if voiced_frac < 0.12 or vi > 1.5 * voiced_frac:
+            warnings.append("الغُنا قليل في الأغنية — حللت لحن الآلات بدل صوت المطرب.")
+            melody_y, pt, src_name = inst_y, pt_i, "instruments"
     timings["pitch"] = time.time() - t2
 
     # --- الضبط + النوتات + المقامات
@@ -195,14 +199,17 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
         source_url=source_url)
 
     # --- وضع التمرين: النوتة الموسيقية + البيانو اللي بيعزف اللحن
-    _stage(progress, 0.99, 1.0, cancel)(0.0, "كتابة النوتة الموسيقية وصوت البيانو…")
+    pp = _stage(progress, 0.97, 1.0, cancel)
+    pp(0.0, "كتابة النوتة الموسيقية وأصوات البيانو والوتريات والأكورديون…")
     try:
         from .melody_synth import write_practice_stems
         from .score import build_score
 
         res.score = build_score(res)
         out_dir = paths.cache_dir() / f"practice_{key}_{len(res.notes)}"
-        res.playback.update(write_practice_stems(res.score, res, out_dir))
+        res.playback.update(write_practice_stems(res.score, res, out_dir, pp, cancel))
+    except (InterruptedError, Cancelled):
+        raise Cancelled()
     except Exception as e:  # وضع التمرين مش لازم يوقّف التحليل كله
         warnings.append(f"مقدرتش أعمل النوتة الموسيقية: {e}")
     timings["total"] = time.time() - t0

@@ -1,4 +1,4 @@
-"""فحص ذاتي للبرنامج بعد البناء: MaqamAnalyzer.exe --selftest [مسار_ملف_النتيجة.json]
+"""فحص ذاتي للبرنامج بعد البناء: MMB-piano.exe --selftest [مسار_ملف_النتيجة.json]
 
 بيولّد أغنية تجريبية (بياتي على الدوكاه + إيقاع مقسوم 100، متسجلة على لا=446)
 وبيشغل التحليل كله (Demucs + CREPE) ويتأكد من النتايج، ويصدّر PDF و MIDI.
@@ -59,8 +59,11 @@ def run(out_path: str | None = None) -> int:
             "rhythm": res.rhythm.iqa.key == "maqsum" and abs(res.rhythm.bpm - 100) < 5,
             "tuning": abs(res.tuning.offset_cents - 23.6) < 10,
             "separation": res.separation_method == "roformer",
-            "fcpe": res.pitch.engine == "FCPE",
-            "score": res.score is not None and len(res.score.svg_pages) > 0,
+            "fcpe": res.pitch.engine == "FCPE+SwiftF0",
+            "score": res.score is not None and len(res.score.svg_pages) > 0
+            and bool(res.score.strip_svg),
+            "voices": all(f"lead_{v}" in res.playback for v in ("piano", "strings", "accordion"))
+            and "band_strings" in res.playback,
             "report": (work / "selftest_report.html").stat().st_size > 10000,
             "learned": len(__import__("maqam_app.maqam_detect", fromlist=["x"])
                            .learned_templates()) >= 6,
