@@ -591,7 +591,8 @@ function drawPlot() {
 let PLOT = null;
 
 // ---------------------------------------------------------------- المشغل (Web Audio — كل المسارات في الذاكرة، ساعة واحدة)
-const au = new Player((name, rate) => withT(`/api/audio/raw/${name}.wav?s=${encodeURIComponent(loadResult._song || "")}` + (rate !== 1 ? `&r=${rate}` : "")));
+const au = new Player((name, rate, lite) => withT(`/api/audio/raw/${name}.wav?s=${encodeURIComponent(loadResult._song || "")}` +
+  (rate !== 1 ? `&r=${rate}` : "") + (lite ? "&lite=1" : "")));
 const now = () => au.audibleTime;
 const BG_LABELS = { mix: "الأغنية كاملة", instruments: "الموسيقى من غير المطرب", band: "الموسيقى بالوتريات",
                     vocals: "صوت المطرب بس", drums: "الإيقاع بس" };
@@ -608,7 +609,7 @@ function setSource() {
 }
 function newSong() {
   // أغنية جديدة: نفضّي الذاكرة، ونحمّل اللي هيتسمع الأول، وبعدين الباقي في الخلفية
-  au.reset(); au.duration = R.duration; $("speedSel").value = "1";
+  au.reset(R.duration); $("speedSel").value = "1";
   loop.a = loop.b = null; loop.on = false; ["loopA", "loopB", "loopT"].forEach((id) => $(id).classList.remove("on"));
   const [lead, bg] = chosenTracks();
   au.tracks = { lead, bg };
@@ -616,7 +617,7 @@ function newSong() {
   const rest = ["mix", "instruments", ...(R.leads || []).map((l) => "lead_" + l), ...((R.bgs || []).includes("band") ? ["band_strings"] : [])]
     .filter((n) => !first.includes(n));
   const song = loadResult._song;
-  au.preload(first).then(() => { if (song === loadResult._song) au.preload(rest); });
+  au.preload(first, true).then(() => { if (song === loadResult._song) au.preload(rest); });
 }
 function fill(el) { el.style.setProperty("--p", ((el.value - el.min) / (el.max - el.min)) * 100 + "%"); }
 function togglePlay() { if (!R) return; if (au.paused) au.play().catch((e) => toast("مشكلة في تشغيل الصوت: " + e.message)); else au.pause(); }
@@ -637,10 +638,12 @@ function setupPlayer() {
   au.on("error", (m) => toast(m));
   $("vol").oninput = () => { au.volume = $("vol").value / 100; fill($("vol")); store.set("vol", +$("vol").value); };
   $("vol").value = store.get("vol", 85); au.volume = $("vol").value / 100; fill($("vol")); fill($("seek"));
-  $("loopA").onclick = () => { loop.a = au.currentTime; $("loopA").classList.add("on");
-    if (loop.b !== null && loop.b <= loop.a) { loop.b = null; loop.on = false; $("loopB").classList.remove("on"); $("loopT").classList.remove("on"); }
-    applyLoop(); toast("بداية التكرار " + fmt(loop.a)); };
-  $("loopB").onclick = () => { loop.b = au.currentTime; $("loopB").classList.add("on"); if (loop.a !== null && loop.b > loop.a) { loop.on = true; $("loopT").classList.add("on"); applyLoop(); } toast("نهاية التكرار " + fmt(loop.b)); };
+  // A و B على "اللي بيتسمع دلوقتي" (مش اللي متجدول) — بالظبط اللي ودنك سمعته
+  $("loopA").onclick = () => { loop.a = au.audibleTime; $("loopA").classList.add("on");
+    if (loop.b !== null && loop.b <= loop.a) { loop.b = null; loop.on = false; $("loopB").classList.remove("on"); }
+    else if (loop.b !== null) loop.on = true;
+    $("loopT").classList.toggle("on", loop.on); applyLoop(); toast("بداية التكرار " + fmt(loop.a)); };
+  $("loopB").onclick = () => { loop.b = au.audibleTime; $("loopB").classList.add("on"); if (loop.a !== null && loop.b > loop.a) { loop.on = true; $("loopT").classList.add("on"); applyLoop(); } toast("نهاية التكرار " + fmt(loop.b)); };
   $("loopT").onclick = () => { loop.on = !loop.on && loop.a !== null && loop.b > loop.a; $("loopT").classList.toggle("on", loop.on);
     if (!loop.on) { loop.a = loop.b = null; $("loopA").classList.remove("on"); $("loopB").classList.remove("on"); } applyLoop(); };
   const plot = $("plot");

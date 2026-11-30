@@ -234,7 +234,23 @@ class MobileServer:
                 "lead_piano", "lead_strings", "lead_accordion")
     _tempo_lock = threading.Lock()
 
-    def raw_audio(self, name: str, rate: float = 1.0, want_hq: bool = False):
+    def _lite(self, src: Path) -> Path:
+        """نسخة أخف للأغاني الطويلة جدًا (طرب ساعة): mono 32 كيلو — ربع حجم الذاكرة في المشغّل."""
+        out = paths.cache_dir() / f"lite_{src.parent.name}_{src.stem}.wav"
+        with self._file_lock(str(out)):
+            if not (out.exists() and out.stat().st_mtime >= src.stat().st_mtime):
+                ff = paths.ffmpeg_exe()
+                tmp = out.with_name(out.stem + f".{threading.get_ident()}.tmp.wav")
+                r = subprocess.run([ff, "-y", "-nostdin", "-loglevel", "error", "-i", str(src), "-ac", "1",
+                                    "-ar", "32000", "-c:a", "pcm_s16le", str(tmp)],
+                                   capture_output=True, creationflags=_creation_flags())
+                if r.returncode != 0 or not tmp.exists():
+                    tmp.unlink(missing_ok=True)
+                    return src
+                tmp.replace(out)
+        return out
+
+    def raw_audio(self, name: str, rate: float = 1.0, want_hq: bool = False, lite: bool = False):
         """(ملف المسار WAV, جودة) — لو السرعة مش 1: نسخة بنفس الطبقة.
 
         أول مرة: نسخة سريعة (atempo، أقل من ثانية) عشان التبديل يبقى فوري، وفي نفس الوقت
@@ -249,6 +265,8 @@ class MobileServer:
         if not src or not Path(src).exists():
             return None, ""
         src = Path(src)
+        if lite:
+            src = self._lite(src)
         if abs(rate - 1.0) < 1e-3:
             return src, "hq"
         from ..tempo import stretch_file
@@ -288,7 +306,7 @@ class MobileServer:
             ok = False
             try:
                 with self._hq_sem:
-                    if not out.exists():
+                    if not (out.exists() and out.stat().st_mtime >= src.stat().st_mtime):
                         stretch_file(src, out, rate, hq=True)
                 ok = True
             except Exception:
@@ -670,7 +688,7 @@ def _make_handler(srv: MobileServer):
                 if not 0.25 <= rate <= 2.0:
                     return self._json({"error": "bad rate"}, 400)
                 want_hq = "hq" in self._query()
-                f, q = srv.raw_audio(m.group(1), rate, want_hq)
+                f, q = srv.raw_audio(m.group(1), rate, want_hq, lite="lite" in self._query())
                 if not f:
                     return self._json({"pending": q == "pending"}, 202 if q == "pending" else 404)
                 return self._send_file(f, "audio/wav", headers={"X-Quality": q})

@@ -94,6 +94,11 @@ def test_raw_stems_for_player(server):
         assert r.status == 206 and r.headers["Content-Type"] == "audio/wav"
         assert r.read()[:4] == b"RIFF"
     assert _req_status(server, "/api/audio/raw/../../etc.wav") in (403, 404)
+    # الأغاني الطويلة جدًا: نسخة mono 32 كيلو
+    import io
+    import soundfile as sf
+    info = sf.info(io.BytesIO(_req(server, "/api/audio/raw/mix.wav?lite=1").read()))
+    assert info.channels == 1 and info.samplerate == 32000
     assert _req_status(server, "/api/audio/raw/notastem.wav") == 404
 
 
