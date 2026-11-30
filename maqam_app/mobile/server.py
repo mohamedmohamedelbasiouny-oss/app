@@ -394,6 +394,20 @@ class MobileServer:
 
 # ====================================================================== HTTP
 
+def _prune_uploads(keep: int = 3) -> None:
+    """الملفات المرفوعة بتتنسخ في مجلد البرنامج — نسيب آخر كام واحد بس عشان المساحة."""
+    import shutil
+
+    root = paths.user_data_dir() / "uploads"
+    try:
+        dirs = sorted((d for d in root.iterdir() if d.is_dir() and d.name.isdigit()),
+                      key=lambda d: int(d.name))
+    except OSError:
+        return
+    for d in dirs[:-keep] if keep > 0 else dirs:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def _make_handler(srv: MobileServer):
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaqamAnalyzer"
@@ -630,6 +644,7 @@ def _make_handler(srv: MobileServer):
                     n = int(self.headers.get("Content-Length") or 0)
                     if n <= 0 or n > MAX_UPLOAD:
                         return self._json({"ok": False, "error": "حجم الملف مش مقبول"}, 413)
+                    _prune_uploads(keep=3)
                     up = paths.user_data_dir() / "uploads" / str(int(time.time() * 1000))
                     up.mkdir(parents=True, exist_ok=True)
                     dest = up / name   # الاسم الأصلي = عنوان الأغنية

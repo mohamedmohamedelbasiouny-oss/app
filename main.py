@@ -10,10 +10,6 @@ import os
 import sys
 import traceback
 
-AUDIO_TYPES = ("ملفات الصوت والفيديو (*.mp3;*.wav;*.m4a;*.flac;*.aac;*.ogg;*.opus;*.wma;*.aif;"
-               "*.aiff;*.amr;*.ape;*.wv;*.ac3;*.mka;*.mp4;*.mkv;*.mov;*.webm;*.avi;*.3gp)",
-               "كل الملفات (*.*)")
-
 
 def _log_error(msg: str) -> None:
     try:
@@ -32,21 +28,38 @@ class DesktopApi:
         self.token = token
         self.window = None
 
-    def open_file(self):
-        import webview
-
-        r = self.window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
-                                           file_types=AUDIO_TYPES)
-        return r[0] if r else None
+    # ملحوظة: مابنستخدمش create_file_dialog بتاع pywebview — الدوال دي بتشتغل على خيط
+    # غير خيط الشباك، ونافذة ويندوز (OpenFileDialog) من خيط تاني بتهنّج البرنامج.
+    # فتح الملفات بقى من الصفحة نفسها (<input type=file>)، والحفظ في مجلد التنزيلات.
 
     def save_file(self, name: str):
-        import webview
+        """مسار جديد في مجلد التنزيلات (من غير ما نكتب فوق ملف موجود)."""
+        from pathlib import Path
 
         safe = "".join(ch for ch in (name or "song") if ch not in '\\/:*?"<>|').strip() or "song"
-        r = self.window.create_file_dialog(webview.FileDialog.SAVE, save_filename=safe)
-        if not r:
-            return None
-        return r if isinstance(r, str) else r[0]
+        folder = Path.home() / "Downloads"
+        if not folder.is_dir():
+            folder = Path.home()
+        stem, dot, ext = safe.rpartition(".")
+        if not dot:
+            stem, ext = safe, ""
+        p = folder / safe
+        n = 2
+        while p.exists():
+            p = folder / (f"{stem} ({n}).{ext}" if ext else f"{stem} ({n})")
+            n += 1
+        return str(p)
+
+    def show_file(self, path: str):
+        """يفتح مجلد الملف في Explorer والملف متعلّم."""
+        import subprocess
+
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        except Exception:
+            pass
+        return True
 
     def open_report(self):
         import webbrowser

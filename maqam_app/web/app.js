@@ -80,11 +80,9 @@ let relayoutT = null;
 function relayout() { clearTimeout(relayoutT); relayoutT = setTimeout(() => { measureScore(); drawPiano(); drawPlot(); }, 60); }
 
 // ---------------------------------------------------------------- فتح الأغاني
-async function openFile() {
-  if (desktop()) {
-    const p = await window.pywebview.api.open_file();
-    if (p) analyzePath(p);
-  } else $("file").click();
+function openFile() {
+  // نافذة اختيار الملف بتاعة الصفحة نفسها (WebView2) — نافذة ويندوز من خيط تاني كانت بتهنّج البرنامج
+  $("file").click();
 }
 async function analyzePath(p) {
   try { await api("/api/analyze/path", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: p }) }); poll(true); }
@@ -146,10 +144,14 @@ async function doExport(kind) {
   }
   const ext = kind === "csv" ? "csv" : "mid";
   if (desktop()) {
-    const p = await window.pywebview.api.save_file(`${R.title}.${ext}`);
-    if (!p) return;
-    try { const j = await api("/api/export/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, path: p }) });
-      toast(j.ok ? "اتحفظ: " + j.path : j.error); } catch (e) { toast(e.message); }
+    // بنحفظ في مجلد التنزيلات على طول ونفتح المجلد (من غير نافذة حفظ ويندوز)
+    try {
+      const p = await window.pywebview.api.save_file(`${R.title}.${ext}`);
+      if (!p) return;
+      const j = await api("/api/export/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, path: p }) });
+      toast(j.ok ? "اتحفظ في التنزيلات: " + j.path : j.error);
+      if (j.ok) window.pywebview.api.show_file(j.path);
+    } catch (e) { toast(e.message); }
   } else {
     const url = kind === "csv" ? "/api/export/notes.csv" : `/api/export/melody.mid?bend=${kind === "midi" ? 1 : 0}`;
     window.open(withT(url), "_blank");
