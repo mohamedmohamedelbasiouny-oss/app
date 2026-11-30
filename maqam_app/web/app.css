@@ -1,9 +1,35 @@
 :root {
-  --bg: #141416; --surface: #1d1d20; --surface2: #26262b; --surface3: #2f2f35;
-  --border: #34343b; --text: #f2f2f4; --dim: #9a9aa5; --accent: #5aa9ff; --accent-ink: #0b1726;
+  --bg: #121318; --surface: #1a1b22; --surface2: #23242d; --surface3: #2c2e38;
+  --border: #323440; --text: #f2f2f5; --dim: #9b9dab; --accent: #6aa8ff; --accent-ink: #0a1628;
   --ok: #3dbe5b; --warn: #ffc86b; --danger: #ff6b6b; --paper: #fbf7ee; --ink: #1b2a4a;
+  --grid: #2e3039; --grid-q: #23252c;
+  /* البيانو */
+  --stage: linear-gradient(#17181d, #0f1013); --now-note: #e9e9ee;
+  --wk-top: #ffffff; --wk-mid: #f3f1ec; --wk-bot: #d9d4c9;
+  --key-on: #7fe39a; --key-on-2: #34b85a; --key-on-3: #1f7a3a;
+  --key-next: #cdeed6; --key-next-dark: #2f5a3c;
+  --felt-1: #7a1e27; --felt-2: #3d0d13;
   --side-w: 400px; --piano-h: 170px; --radius: 14px;
   --font: "Segoe UI", -apple-system, "SF Arabic", "Noto Sans Arabic", Tahoma, sans-serif;
+}
+/* ثيمات الألوان (من الإعدادات) */
+:root[data-theme="gold"] {
+  --bg: #14120e; --surface: #1d1a14; --surface2: #27231b; --surface3: #322c22; --border: #3d3628;
+  --text: #f6f1e6; --dim: #a89e8a; --accent: #f2b544; --accent-ink: #231703; --grid: #322d24; --grid-q: #241f18;
+  --stage: linear-gradient(#1b1812, #100e0a); --key-on: #ffd27a; --key-on-2: #e8a531; --key-on-3: #9a6510;
+  --key-next: #f6e6c4; --key-next-dark: #5c4a25; --felt-1: #5e1a1f; --felt-2: #2c0a0d;
+}
+:root[data-theme="emerald"] {
+  --bg: #0e1413; --surface: #151e1c; --surface2: #1c2826; --surface3: #243330; --border: #2b3c38;
+  --text: #eef6f3; --dim: #93aaa3; --accent: #3fd0a8; --accent-ink: #032019; --grid: #24322f; --grid-q: #1a2523;
+  --stage: linear-gradient(#141c1a, #0b100f); --key-on: #7ff0cf; --key-on-2: #26b98f; --key-on-3: #127557;
+  --key-next: #cdf3e7; --key-next-dark: #22584a; --felt-1: #1f3d36; --felt-2: #0d1c18;
+}
+:root[data-theme="light"] {
+  --bg: #eeece7; --surface: #ffffff; --surface2: #f4f2ee; --surface3: #e8e5de; --border: #d8d3c8;
+  --text: #1c1d22; --dim: #6b6c78; --accent: #2f6fdb; --accent-ink: #ffffff; --grid: #dcd8cf; --grid-q: #ebe8e1;
+  --stage: linear-gradient(#3a3b42, #24252b); --now-note: #f5f5f7;
+  --key-on: #79b8ff; --key-on-2: #2f6fdb; --key-on-3: #1b4a9c; --key-next: #d7e8ff; --key-next-dark: #2d4670;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; }
@@ -114,15 +140,32 @@ td.num { direction: ltr; text-align: center; }
 #score g.note { cursor: pointer; }
 #cursor { position: absolute; top: 0; left: 0; width: 3px; border-radius: 2px; background: #2fa84f; box-shadow: 0 0 10px #2fa84f99;
   pointer-events: none; will-change: transform; opacity: 0; transition: opacity .2s; }
-.piano-wrap { height: var(--piano-h); flex: none; background: #1a1a1d; position: relative; direction: ltr; display: flex; flex-direction: column; }
-.now-note { color: #e9e9ee; text-align: center; font-weight: 700; padding: 4px; min-height: 24px; font-size: 14px; direction: rtl; }
-#piano { flex: 1; width: 100%; display: block; }
-#piano .wk { fill: #fff; stroke: #9a9a9a; transition: fill .09s; }
-#piano .bk { fill: #232327; transition: fill .09s; }
-#piano .on { fill: #3dbe5b !important; }
-#piano .next { fill: #cfe9d6; }
-#piano .bk.next { fill: #3c5e45; }
+.piano-wrap { height: var(--piano-h); flex: none; background: var(--stage); position: relative; direction: ltr; display: flex; flex-direction: column;
+  padding: 0 8px 8px; box-shadow: inset 0 1px 0 #ffffff10; }
+.now-note { color: var(--now-note); text-align: center; font-weight: 700; padding: 4px; min-height: 24px; font-size: 14px; direction: rtl; }
+#piano { flex: 1; width: 100%; display: block; border-radius: 6px; box-shadow: 0 6px 18px #0009, 0 1px 0 #ffffff14; }
+#piano g { transform-box: fill-box; transform-origin: 50% 0; transition: transform .07s ease-out; }
+#piano .wk .body { fill: url(#pkW); stroke: #00000030; stroke-width: .8; transition: fill .08s; }
+#piano .wk .lip { fill: var(--wk-bot); }
+#piano .bk .body { fill: url(#pkB); }
+#piano .bk .top { fill: url(#pkBt); }
+/* المفتاح اللي بيتعزف: بينوّر وبينزل لتحت شوية زي الضغط الحقيقي */
+#piano .wk.on .body { fill: url(#pkWon); }
+#piano .wk.on .lip { fill: var(--key-on-3); }
+#piano .wk.on { transform: scaleY(.985); }
+#piano .bk.on .body { fill: url(#pkBon); }
+#piano .bk.on .top { fill: url(#pkBont); }
+#piano .bk.on { transform: scaleY(.97); filter: none; }
+#piano .wk.next .body { fill: url(#pkWnx); }
+#piano .bk.next .top { fill: url(#pkBnx); }
 #piano text { pointer-events: none; font-family: var(--font); }
+#piano .kl { fill: #2a2a30; font-weight: 600; }
+#piano .kl2 { fill: #77737a; }
+#piano .bl { fill: #d8d8de; }
+#piano .kt { fill: var(--accent); }
+#piano .wk .kt { fill: color-mix(in srgb, var(--accent) 70%, #000); }
+#piano .qb { fill: var(--accent); }
+#piano .qbt { fill: var(--accent-ink); font-weight: 700; }
 
 .plot-tools { display: flex; align-items: center; gap: 6px; padding: 8px 12px; }
 .plot-wrap { flex: 1; overflow-x: auto; overflow-y: hidden; direction: ltr; margin: 0 10px 10px; border-radius: 12px; background: var(--surface2); }

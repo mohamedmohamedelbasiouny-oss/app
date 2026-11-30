@@ -23,7 +23,8 @@ ProgressCB = Callable[[float, str], None]
 
 @dataclass
 class Settings:
-    use_demucs: bool = True             # فصل الصوت بالذكاء الاصطناعي (MDX ONNX)
+    use_demucs: bool = True             # فصل الصوت بالذكاء الاصطناعي (ONNX)
+    sep_model: str = "best"             # best = RoFormer (أدق) / fast = MDX-Net (أسرع)
     pitch_engine: str = "auto"          # auto (FCPE) / pyin
     melody_source: str = "auto"         # auto / vocals / instruments / mix
 
@@ -100,12 +101,15 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
 
     # --- فصل الصوت
     t1 = time.time()
-    key = file_hash(path) + ("_m" if settings.use_demucs else "_h")
+    from .separation import ai_method
+
+    method = ai_method(settings.sep_model) if settings.use_demucs else None
+    key = file_hash(path) + {"roformer": "_r", "mdx": "_m"}.get(method or "", "_h")
     stems = _load_cached_stems(key)
-    if stems is None or (settings.use_demucs and stems.method != "mdx"):
+    if stems is None or (method and stems.method != method):
         try:
             stems, warn = separate(audio, settings.use_demucs, _stage(progress, 0.05, 0.75, cancel),
-                                   cancel=cancel)
+                                   cancel=cancel, model=settings.sep_model)
         except InterruptedError:
             raise Cancelled()
         if warn:

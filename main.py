@@ -50,6 +50,19 @@ class DesktopApi:
             n += 1
         return str(p)
 
+    def save_folder(self, name: str):
+        """فولدر جديد في التنزيلات (للمسارات)."""
+        from pathlib import Path
+
+        safe = "".join(ch for ch in (name or "song") if ch not in '\\/:*?"<>|').strip() or "song"
+        folder = Path.home() / "Downloads"
+        if not folder.is_dir():
+            folder = Path.home()
+        p, n = folder / safe, 2
+        while p.exists():
+            p, n = folder / f"{safe} ({n})", n + 1
+        return str(p)
+
     def show_file(self, path: str):
         """يفتح مجلد الملف في Explorer والملف متعلّم."""
         import subprocess

@@ -147,6 +147,26 @@ def test_mdx_separation_engine_matches_shapes():
     assert np.allclose(v + inst, mix, atol=1e-4)
 
 
+def test_roformer_separation_engine():
+    """الموديل الأساسي (MelBand RoFormer): الشكل سليم، السكوت بيفضل سكوت، والمجموع = الأغنية."""
+    from maqam_app import paths
+    from maqam_app.engine.separate_roformer import RoformerSeparator, model_files
+    from maqam_app.separation import ai_method
+    if model_files(paths.models_dir()) is None:
+        pytest.skip("موديل RoFormer مش موجود")
+    assert ai_method("best") == "roformer" and ai_method("fast") == "mdx"
+    from synth import tone
+    sr = 44100
+    voice = tone(330.0, 10.0, sr=sr)
+    music = 0.2 * np.sin(2 * np.pi * 110 * np.arange(len(voice)) / sr).astype(np.float32)
+    mix = np.stack([voice + music, voice + music])
+    mix[:, : sr] = 0.0                                   # ثانية سكوت في الأول
+    v, inst = RoformerSeparator(paths.models_dir()).separate(mix)
+    assert v.shape == mix.shape and np.isfinite(v).all()
+    assert np.allclose(v + inst, mix, atol=1e-4)
+    assert np.abs(v[:, : sr // 2]).max() < 1e-3
+
+
 def test_joint_tuning_resolves_quarter_tone_offset():
     """تسجيل متزحزح +48 سنت: لازم القرار يطلع صح والإزاحة تتعرف من المقام."""
     from maqam_app.maqam_db import MAQAM_BY_KEY

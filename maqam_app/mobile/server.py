@@ -161,7 +161,7 @@ class MobileServer:
         return paths.user_data_dir() / "settings.json"
 
     def get_settings(self) -> dict:
-        d = {"use_ai": True, "pitch_engine": "auto", "melody_source": "auto"}
+        d = {"use_ai": True, "sep_model": "best", "pitch_engine": "auto", "melody_source": "auto"}
         try:
             d.update(json.loads(self._settings_file().read_text(encoding="utf-8")))
         except Exception:
@@ -179,7 +179,7 @@ class MobileServer:
 
     def set_settings(self, data: dict) -> dict:
         d = self.get_settings()
-        for k in ("use_ai", "pitch_engine", "melody_source"):
+        for k in ("use_ai", "sep_model", "pitch_engine", "melody_source"):
             if k in data:
                 d[k] = data[k]
         try:
@@ -193,6 +193,7 @@ class MobileServer:
 
         d = self.get_settings()
         return Settings(use_demucs=bool(d.get("use_ai", True)),
+                        sep_model="fast" if d.get("sep_model") == "fast" else "best",
                         pitch_engine=str(d.get("pitch_engine", "auto")),
                         melody_source=str(d.get("melody_source", "auto")))
 
@@ -214,11 +215,43 @@ class MobileServer:
             elif kind == "report":
                 from ..report_html import build_report_html
                 out.write_text(build_report_html(res), encoding="utf-8")
+            elif kind in ("stems_wav", "stems_mp3"):
+                return self._save_stems(res, out, "mp3" if kind == "stems_mp3" else "wav")
             else:
                 return {"ok": False, "error": "نوع مش معروف"}
         except Exception as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "path": str(out)}
+
+    STEM_FILE_NAMES = {"vocals": "صوت المطرب", "instruments": "الموسيقى من غير المطرب",
+                       "drums": "الإيقاع", "piano": "البيانو (اللحن)",
+                       "piano_band": "البيانو + الموسيقى", "piano_song": "البيانو + الأغنية كاملة",
+                       "mix": "الأغنية الأصلية"}
+
+    def _save_stems(self, res, folder: Path, fmt: str) -> dict:
+        """كل المسارات (المطرب، الموسيقى، الإيقاع، البيانو…) في فولدر واحد — WAV أو MP3."""
+        import shutil
+
+        folder.mkdir(parents=True, exist_ok=True)
+        ff = paths.ffmpeg_exe()
+        saved = 0
+        for key, label in self.STEM_FILE_NAMES.items():
+            src = res.playback.get(key)
+            if not src or not Path(src).exists():
+                continue
+            if fmt == "wav" or not ff:
+                shutil.copy2(src, folder / f"{label}.wav")
+            else:
+                r = subprocess.run([ff, "-y", "-nostdin", "-loglevel", "error", "-i", str(src),
+                                    "-codec:a", "libmp3lame", "-b:a", "320k",
+                                    str(folder / f"{label}.mp3")],
+                                   capture_output=True, creationflags=_creation_flags())
+                if r.returncode != 0:
+                    shutil.copy2(src, folder / f"{label}.wav")
+            saved += 1
+        if not saved:
+            return {"ok": False, "error": "مافيش مسارات محفوظة للأغنية دي"}
+        return {"ok": True, "path": str(folder)}
 
     # ------------------------------------------------------------ تصحيح المقام يدويًا
     def apply_override(self, maqam_key: str, tonic: int) -> dict:
@@ -278,7 +311,6 @@ class MobileServer:
             self.result = res
             self.result_json = data
             self.version += 1
-        threading.Thread(target=self._prepare_audio, args=(res, "mix"), daemon=True).start()
 
     def state(self) -> dict:
         with self.lock:
@@ -576,6 +608,13 @@ def _make_handler(srv: MobileServer):
                 return self._send(200, sc.svg_pages[k].encode("utf-8"), "image/svg+xml")
             m = re.fullmatch(r"/api/audio/(mix|vocals|instruments|drums|piano|piano_band|piano_song)\.m4a", p)
             if m:
+                if self.client_address[0] in ("127.0.0.1", "::1") and "aac" not in self._query():
+                    # على نفس الجهاز: نشغّل الـ WAV على طول من غير أي تحويل — التبديل فوري
+                    with srv.lock:
+                        res = srv.result
+                    src = res.playback.get(m.group(1)) if res is not None else None
+                    if src and Path(src).exists():
+                        return self._send_file(Path(src), "audio/wav")
                 f = srv.audio_file(m.group(1))
                 if not f:
                     return self._json({"error": "no audio"}, 404)

@@ -1,6 +1,7 @@
 """المرحلة 2: فصل الصوت — المطرب / الموسيقى / الإيقاع.
 
-الأساس: موديل MDX-Net (Kim Vocal 2) بصيغة ONNX — شغال على أي جهاز:
+الأساس: موديل MelBand RoFormer (Kim) بصيغة ONNX — أدق موديل مجاني لفصل صوت المطرب
+  (احتياطي/أسرع: MDX-Net Kim Vocal 2). شغالين على أي جهاز:
   كارت شاشة (NVIDIA / AMD / Intel عن طريق DirectML) لو موجود، أو البروسيسور.
   الموسيقى = الأغنية − صوت المطرب، فكل الآلات اللي تحت صوت المطرب بتفضل موجودة.
   الإيقاع = الجزء الإيقاعي (HPSS) من الموسيقى.
@@ -68,10 +69,32 @@ def _percussive(y: np.ndarray, sr: int) -> np.ndarray:
     return np.array(out, dtype=np.float32)
 
 
+def roformer_available() -> bool:
+    try:
+        import onnxruntime  # noqa: F401
+
+        from .engine.separate_roformer import model_files
+        return model_files(paths.models_dir()) is not None
+    except Exception:
+        return False
+
+
+def ai_method(model: str = "best") -> str | None:
+    """الموديل اللي هيتستخدم فعلًا: roformer / mdx / None (مافيش موديل)."""
+    if model != "fast" and roformer_available():
+        return "roformer"
+    if mdx_available():
+        return "mdx"
+    if roformer_available():
+        return "roformer"
+    return None
+
+
 def separate_mdx(audio: AudioData, progress: ProgressCB | None = None,
-                 cancel=None) -> Stems:
+                 cancel=None, model: str = "best") -> Stems:
     from . import paths
     from .engine.separate_mdx import MdxSeparator
+    from .engine.separate_roformer import RoformerSeparator
 
     y = audio.y
     if audio.sr != 44100:
@@ -80,7 +103,9 @@ def separate_mdx(audio: AudioData, progress: ProgressCB | None = None,
         y = librosa.resample(y, orig_sr=audio.sr, target_sr=44100)
     if y.shape[0] == 1:
         y = np.repeat(y, 2, axis=0)
-    sep = MdxSeparator(paths.models_dir())
+    method = ai_method(model)
+    sep = (RoformerSeparator(paths.models_dir()) if method == "roformer"
+           else MdxSeparator(paths.models_dir()))
     if progress:
         progress(0.0, f"فصل صوت المطرب على {sep.device}…")
     vocals, instrumental = sep.separate(
@@ -91,7 +116,7 @@ def separate_mdx(audio: AudioData, progress: ProgressCB | None = None,
     drums = _percussive(instrumental, 44100)
     if progress:
         progress(1.0, "خلص فصل الصوت")
-    st = Stems(sr=44100, vocals=vocals, instruments=instrumental, drums=drums, method="mdx")
+    st = Stems(sr=44100, vocals=vocals, instruments=instrumental, drums=drums, method=method)
     st.device = sep.device
     return st
 
@@ -145,12 +170,13 @@ def separate_hpss(audio: AudioData, progress: ProgressCB | None = None) -> Stems
 
 
 def separate(audio: AudioData, use_ai: bool = True,
-             progress: ProgressCB | None = None, cancel=None) -> tuple[Stems, str | None]:
+             progress: ProgressCB | None = None, cancel=None,
+             model: str = "best") -> tuple[Stems, str | None]:
     """يرجع (المسارات، رسالة تحذير لو رجعنا للطريقة الاحتياطية)."""
     warning = None
-    if use_ai and mdx_available():
+    if use_ai and ai_method(model):
         try:
-            return separate_mdx(audio, progress, cancel), None
+            return separate_mdx(audio, progress, cancel, model), None
         except InterruptedError:
             raise
         except Exception as e:

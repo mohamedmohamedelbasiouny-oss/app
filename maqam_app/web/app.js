@@ -4,6 +4,7 @@ import { icon } from "./icons.js";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const fmt = (s) => { s = Math.max(0, s || 0); const m = Math.floor(s / 60); return m + ":" + String(Math.floor(s % 60)).padStart(2, "0"); };
+const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
                 set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
@@ -21,6 +22,16 @@ async function api(path, opts = {}) {
 }
 const desktop = () => window.pywebview && window.pywebview.api;
 function toast(msg, ms = 3500) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._h); toast._h = setTimeout(() => (t.hidden = true), ms); }
+
+// ---------------------------------------------------------------- ثيم الألوان
+function setThemeAttr(t) {
+  if (t && t !== "midnight") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+}
+function applyTheme(t) {
+  setThemeAttr(t);
+  if (R) { renderMaqam(); renderRhythm(); renderOrgan(); relayout(); drawPlot(); }
+}
+setThemeAttr(store.get("theme", "midnight"));
 
 // ---------------------------------------------------------------- الأيقونات
 function setIcons() {
@@ -47,6 +58,8 @@ function setIcons() {
     ["midi", "file-music", "MIDI بالربع تون (Pitch Bend)"],
     ["midi_flat", "file-music", "MIDI من غير ربع تون (للأورج بعد Scale Tune)"],
     ["csv", "file-spreadsheet", "النوتات كجدول (CSV)"],
+    ["stems_wav", "download", "المسارات كلها WAV (المطرب، الموسيقى، الإيقاع، البيانو)"],
+    ["stems_mp3", "download", "المسارات كلها MP3 (حجم أصغر)"],
   ].map(([k, i, t]) => `<button data-kind="${k}">${icon(i)}<span>${t}</span></button>`).join("");
 }
 
@@ -131,6 +144,8 @@ function setupInputs() {
   // الإعدادات
   $("btnSettings").onclick = openSettings;
   $("setCancel").onclick = () => ($("settingsModal").hidden = true);
+  $("setTheme").value = store.get("theme", "midnight");
+  $("setTheme").onchange = () => { applyTheme($("setTheme").value); store.set("theme", $("setTheme").value); };
   $("setSave").onclick = saveSettings;
   // اللوحات
   $("sideTabs").querySelectorAll("button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
@@ -141,6 +156,17 @@ async function doExport(kind) {
   if (kind === "report") {
     if (desktop()) return window.pywebview.api.open_report();
     return window.open(withT("/api/report.html"), "_blank");
+  }
+  if (kind.startsWith("stems_")) {
+    if (!desktop()) return toast("حفظ المسارات متاح في برنامج الكمبيوتر");
+    try {
+      toast("بيحفظ المسارات…", 15000);
+      const p = await window.pywebview.api.save_folder(`${R.title} - المسارات`);
+      const j = await api("/api/export/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, path: p }) });
+      toast(j.ok ? "اتحفظت المسارات في التنزيلات: " + j.path : j.error, 6000);
+      if (j.ok) window.pywebview.api.show_file(j.path);
+    } catch (e) { toast(e.message); }
+    return;
   }
   const ext = kind === "csv" ? "csv" : "mid";
   if (desktop()) {
@@ -160,14 +186,14 @@ async function doExport(kind) {
 async function openSettings() {
   try {
     const s = await api("/api/settings");
-    $("setAI").checked = !!s.use_ai; $("setEngine").value = s.pitch_engine || "auto"; $("setSrc").value = s.melody_source || "auto";
+    $("setAI").checked = !!s.use_ai; $("setSep").value = s.sep_model || "best"; $("setEngine").value = s.pitch_engine || "auto"; $("setSrc").value = s.melody_source || "auto";
     $("setDevice").textContent = s.device ? "التشغيل على: " + s.device : "";
   } catch {}
   $("settingsModal").hidden = false;
 }
 async function saveSettings() {
   try { await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ use_ai: $("setAI").checked, pitch_engine: $("setEngine").value, melody_source: $("setSrc").value }) });
+    body: JSON.stringify({ use_ai: $("setAI").checked, sep_model: $("setSep").value, pitch_engine: $("setEngine").value, melody_source: $("setSrc").value }) });
     toast("اتحفظت الإعدادات — هتطبق على الأغنية الجاية"); } catch (e) { toast(e.message); }
   $("settingsModal").hidden = true;
 }
@@ -276,12 +302,12 @@ function renderRhythm() {
   let s = "";
   r.cells.forEach((c, i) => {
     const x = 10 + cw * (i + 0.5);
-    s += `<text x="${x}" y="12" fill="#9a9aa5" font-size="10" text-anchor="middle">${i + 1}</text>`;
-    if (c === "D") s += `<circle cx="${x}" cy="40" r="${Math.min(15, cw * 0.4)}" fill="#5aa9ff"/><text x="${x}" y="44" fill="#0b1726" font-size="11" text-anchor="middle">دم</text>`;
+    s += `<text x="${x}" y="12" fill="${cssv("--dim")}" font-size="10" text-anchor="middle">${i + 1}</text>`;
+    if (c === "D") s += `<circle cx="${x}" cy="40" r="${Math.min(15, cw * 0.4)}" fill="${cssv("--accent")}"/><text x="${x}" y="44" fill="${cssv("--accent-ink")}" font-size="11" text-anchor="middle">دم</text>`;
     else if (c === "T") s += `<circle cx="${x}" cy="40" r="${Math.min(10, cw * 0.3)}" fill="none" stroke="#f2f2f4" stroke-width="1.6"/><text x="${x}" y="67" fill="#f2f2f4" font-size="10" text-anchor="middle">تك</text>`;
-    else s += `<circle cx="${x}" cy="40" r="2" fill="#9a9aa5"/>`;
+    else s += `<circle cx="${x}" cy="40" r="2" fill="${cssv("--dim")}"/>`;
     const d = r.dum[i] || 0, t = r.tak[i] || 0, bw = Math.max(3, cw * 0.18);
-    s += `<rect x="${x - bw - 1}" y="${145 - d * 60}" width="${bw}" height="${d * 60}" rx="2" fill="#5aa9ff"/><rect x="${x + 1}" y="${145 - t * 60}" width="${bw}" height="${t * 60}" rx="2" fill="#f2f2f4"/>`;
+    s += `<rect x="${x - bw - 1}" y="${145 - d * 60}" width="${bw}" height="${d * 60}" rx="2" fill="${cssv("--accent")}"/><rect x="${x + 1}" y="${145 - t * 60}" width="${bw}" height="${t * 60}" rx="2" fill="#f2f2f4"/>`;
   });
   $("tab-rhythm").innerHTML = `<div class="card"><h4>الإيقاع</h4><div class="big">${esc(r.name)}</div>
       <div>الميزان ${esc(r.meter)} • <span class="ltr">${Math.round(r.bpm)} BPM</span></div><div class="dim">الثقة ${Math.round(r.confidence * 100)}%</div></div>
@@ -296,7 +322,7 @@ function renderOrgan() {
       <select id="organSel" style="width:100%"><option value="-1">الأغنية كلها — ${esc(R.maqam.name)}</option>
       ${R.sections.map((s, i) => `<option value="${i}">${fmt(s.start)}–${fmt(s.end)} ${esc(s.name)}</option>`).join("")}</select>
       <div class="big" style="font-size:18px;margin-top:10px" id="organTitle"></div>
-      <svg id="organKbd" viewBox="0 0 350 130" width="100%" style="direction:ltr;margin-top:6px"></svg>
+      <svg id="organKbd" viewBox="0 0 350 130" width="100%" style="direction:ltr;margin-top:6px;border-radius:8px"></svg>
       <table class="grid" id="organTable"></table></div><div class="card" id="organInfo"></div>`;
   $("organSel").onchange = () => showOrgan(+$("organSel").value);
   showOrgan(-1);
@@ -307,12 +333,18 @@ function showOrgan(i) {
   const white = [0, 2, 4, 5, 7, 9, 11], black = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 }, W = 50;
   const sg = (v) => (v > 0 ? "+" : "") + v;
   let s = "";
+  s += kbdDefs("og");
   white.forEach((k, j) => { const on = o.offsets[k] !== 0;
-    s += `<rect x="${j * W + 1}" y="0" width="${W - 2}" height="126" rx="6" fill="${on ? "#5aa9ff" : "#e9e9ee"}"/><text x="${j * W + W / 2}" y="116" font-size="12" text-anchor="middle" fill="#0b1726">${o.keys[k]}</text>`;
-    if (on) s += `<text x="${j * W + W / 2}" y="98" font-size="14" font-weight="700" text-anchor="middle" fill="#0b1726">${sg(o.offsets[k])}</text>`; });
-  Object.entries(black).forEach(([k, j]) => { k = +k; const on = o.offsets[k] !== 0, x = (j + 1) * W - W * 0.3;
-    s += `<rect x="${x}" y="0" width="${W * 0.6}" height="76" rx="4" fill="${on ? "#5aa9ff" : "#26262b"}"/>`;
-    if (on) s += `<text x="${x + W * 0.3}" y="66" font-size="11" font-weight="700" text-anchor="middle" fill="#0b1726">${sg(o.offsets[k])}</text>`; });
+    s += `<rect x="${j * W + 1}" y="4" width="${W - 2}" height="122" rx="5" fill="url(#og${on ? "Won" : "W"})" stroke="#0003"/>`;
+    s += `<rect x="${j * W + 1}" y="119" width="${W - 2}" height="7" rx="4" fill="${on ? "var(--key-on-3)" : "var(--wk-bot)"}"/>`;
+    s += `<text x="${j * W + W / 2}" y="112" font-size="12" text-anchor="middle" fill="#1b1b20">${o.keys[k]}</text>`;
+    if (on) s += `<text x="${j * W + W / 2}" y="94" font-size="14" font-weight="700" text-anchor="middle" fill="var(--accent-ink)">${sg(o.offsets[k])}</text>`; });
+  s += `<rect x="0" y="4" width="350" height="8" fill="url(#ogSh)"/>`;
+  Object.entries(black).forEach(([k, j]) => { k = +k; const on = o.offsets[k] !== 0, x = (j + 1) * W - W * 0.3, bw = W * 0.6, inset = bw * 0.11;
+    s += `<g filter="url(#ogDrop)"><rect x="${x}" y="2" width="${bw}" height="76" rx="3" fill="url(#og${on ? "Bon" : "B"})"/>`;
+    s += `<rect x="${x + inset}" y="2" width="${bw - 2 * inset}" height="69" rx="2" fill="url(#og${on ? "Bont" : "Bt"})"/></g>`;
+    if (on) s += `<text x="${x + bw / 2}" y="62" font-size="11" font-weight="700" text-anchor="middle" fill="var(--accent-ink)">${sg(o.offsets[k])}</text>`; });
+  s += `<rect x="0" y="0" width="350" height="5" fill="url(#ogFelt)"/>`;
   $("organKbd").innerHTML = s;
   $("organTable").innerHTML = `<tr><th>النوتة</th><th>المفتاح</th><th>Cents</th></tr>` + o.keys.map((k, j) =>
     `<tr class="${o.offsets[j] ? "keys-on" : ""}"><td>${esc(o.keys_ar[j])}</td><td class="num">${k}</td><td class="num">${sg(o.offsets[j])}</td></tr>`).join("");
@@ -355,31 +387,61 @@ function measureScore() {
 let LINES = [];
 const WHITE = { 0: ["Do", "دو"], 2: ["Re", "ري"], 4: ["Mi", "مي"], 5: ["Fa", "فا"], 7: ["Sol", "صول"], 9: ["La", "لا"], 11: ["Si", "سي"] };
 const BLACK = { 1: "Di", 3: "Ri", 6: "Fi", 8: "Si", 10: "Li" };
+// تدرّجات المفاتيح (شكل مجسّم زي البيانو الحقيقي) — الألوان من ثيم الألوان (CSS variables)
+function kbdDefs(p) {
+  const st = (c) => `style="stop-color:${c}"`;
+  return `<defs>
+    <linearGradient id="${p}W" x1="0" y1="0" x2="0" y2="1"><stop offset="0" ${st("var(--wk-top)")}/><stop offset=".82" ${st("var(--wk-mid)")}/><stop offset="1" ${st("var(--wk-bot)")}/></linearGradient>
+    <linearGradient id="${p}Won" x1="0" y1="0" x2="0" y2="1"><stop offset="0" ${st("var(--key-on)")}/><stop offset="1" ${st("var(--key-on-2)")}/></linearGradient>
+    <linearGradient id="${p}Wnx" x1="0" y1="0" x2="0" y2="1"><stop offset="0" ${st("var(--wk-top)")}/><stop offset="1" ${st("var(--key-next)")}/></linearGradient>
+    <linearGradient id="${p}B" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b4b53"/><stop offset=".12" stop-color="#26262b"/><stop offset="1" stop-color="#0a0a0c"/></linearGradient>
+    <linearGradient id="${p}Bt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a41"/><stop offset=".9" stop-color="#1b1b1f"/><stop offset="1" stop-color="#5a5a63"/></linearGradient>
+    <linearGradient id="${p}Bon" x1="0" y1="0" x2="0" y2="1"><stop offset="0" ${st("var(--key-on-2)")}/><stop offset="1" ${st("var(--key-on-3)")}/></linearGradient>
+    <linearGradient id="${p}Bont" x1="0" y1="0" x2="0" y2="1"><stop offset="0" ${st("var(--key-on)")}/><stop offset="1" ${st("var(--key-on-2)")}/></linearGradient>
+    <linearGradient id="${p}Bnx" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a41"/><stop offset="1" ${st("var(--key-next-dark)")}/></linearGradient>
+    <linearGradient id="${p}Sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".45"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+    <linearGradient id="${p}Felt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" ${st("var(--felt-1)")}/><stop offset="1" ${st("var(--felt-2)")}/></linearGradient>
+    <filter id="${p}Drop" x="-30%" y="-10%" width="160%" height="130%"><feDropShadow dx="1.2" dy="2.4" stdDeviation="1.4" flood-color="#000" flood-opacity=".55"/></filter>
+  </defs>`;
+}
 function drawPiano() {
   if (!PIANO || !R) return;
   const svg = $("piano"), box = svg.getBoundingClientRect();
   const Wd = Math.max(300, box.width), Hd = Math.max(60, box.height);
   svg.setAttribute("viewBox", `0 0 ${Wd} ${Hd}`);
   const whites = []; for (let m = PIANO.lo; m <= PIANO.hi; m++) if (WHITE[m % 12]) whites.push(m);
-  const ww = Wd / whites.length, bh = Hd * 0.6, pos = {}; whites.forEach((m, i) => (pos[m] = i));
-  const tuned = R.organ.offsets, fs = Math.min(14, ww / 3);
-  let s = "";
+  const felt = 7, ww = Wd / whites.length, bh = (Hd - felt) * 0.62, pos = {}; whites.forEach((m, i) => (pos[m] = i));
+  const lip = Math.max(5, Hd * 0.055), tuned = R.organ.offsets;
+  // المساحة البيضا تحت المفاتيح السودا: ضبط السنت + اسم النوتة + الاسم العربي من غير تداخل
+  const free = Hd - lip - felt - bh - 4;
+  const fs = Math.max(8, Math.min(14, ww / 3, (free - 8) / 2.6));
+  const showAr = free >= 2.6 * fs + 8, yAr = Hd - lip - 4, ySol = showAr ? yAr - fs * 0.8 - 3 : Hd - lip - 5;
+  const yTun = Math.min(felt + bh + fs * 0.8 + 3, ySol - fs - 2);
+  let s = kbdDefs("pk");
   whites.forEach((m, i) => {
-    s += `<rect class="wk" id="k${m}" x="${i * ww + 1}" y="0" width="${ww - 2}" height="${Hd - 2}" rx="4"/>`;
-    s += `<text x="${i * ww + ww / 2}" y="${Hd - 22}" font-size="${fs}" text-anchor="middle" fill="#111">${WHITE[m % 12][0]}</text>`;
-    s += `<text x="${i * ww + ww / 2}" y="${Hd - 7}" font-size="${fs * 0.8}" text-anchor="middle" fill="#555">${WHITE[m % 12][1]}</text>`;
-    if (tuned[m % 12]) s += `<text x="${i * ww + ww / 2}" y="${bh + 16}" font-size="${fs * 0.8}" font-weight="700" text-anchor="middle" fill="#1d5fae">${tuned[m % 12]}</text>`;
+    const x = i * ww + 0.6, w = ww - 1.2, h = Hd - felt - 1;
+    s += `<g class="wk" id="k${m}"><rect class="body" x="${x}" y="${felt}" width="${w}" height="${h}" rx="3.5"/>`;
+    s += `<rect class="lip" x="${x}" y="${felt + h - lip}" width="${w}" height="${lip}" rx="3"/>`;
+    s += `<text x="${i * ww + ww / 2}" y="${ySol}" font-size="${fs}" text-anchor="middle" class="kl">${WHITE[m % 12][0]}</text>`;
+    if (showAr) s += `<text x="${i * ww + ww / 2}" y="${yAr}" font-size="${fs * 0.8}" text-anchor="middle" class="kl2">${WHITE[m % 12][1]}</text>`;
+    if (tuned[m % 12]) s += `<text x="${i * ww + ww / 2}" y="${yTun}" font-size="${fs * 0.8}" font-weight="700" text-anchor="middle" class="kt">${tuned[m % 12]}</text>`;
+    s += `</g>`;
   });
+  // ظل اللباد اللي فوق المفاتيح
+  s += `<rect x="0" y="${felt}" width="${Wd}" height="9" fill="url(#pkSh)" pointer-events="none"/>`;
   for (let m = PIANO.lo; m <= PIANO.hi; m++) {
     if (WHITE[m % 12] || pos[m - 1] === undefined) continue;
-    const x = (pos[m - 1] + 1) * ww - ww * 0.3;
-    s += `<rect class="bk" id="k${m}" x="${x}" y="0" width="${ww * 0.6}" height="${bh}" rx="3"/>`;
-    s += `<text x="${x + ww * 0.3}" y="${bh - 7}" font-size="${fs * 0.75}" text-anchor="middle" fill="#fff">${BLACK[m % 12]}</text>`;
-    if (tuned[m % 12]) s += `<text x="${x + ww * 0.3}" y="13" font-size="${fs * 0.7}" font-weight="700" text-anchor="middle" fill="#5aa9ff">${tuned[m % 12]}</text>`;
+    const bw = ww * 0.6, x = (pos[m - 1] + 1) * ww - bw / 2, inset = bw * 0.11;
+    s += `<g class="bk" id="k${m}" filter="url(#pkDrop)"><rect class="body" x="${x}" y="${felt - 2}" width="${bw}" height="${bh + 2}" rx="2.5"/>`;
+    s += `<rect class="top" x="${x + inset}" y="${felt - 2}" width="${bw - 2 * inset}" height="${bh - bh * 0.085}" rx="2"/>`;
+    s += `<text x="${x + bw / 2}" y="${felt + bh - bh * 0.085 - 6}" font-size="${fs * 0.72}" text-anchor="middle" class="bl">${BLACK[m % 12]}</text>`;
+    if (tuned[m % 12]) s += `<text x="${x + bw / 2}" y="${felt + 13}" font-size="${fs * 0.7}" font-weight="700" text-anchor="middle" class="kt">${tuned[m % 12]}</text>`;
+    s += `</g>`;
   }
-  s += `<g id="qtBadge" style="display:none"><rect rx="8" width="38" height="22" fill="#5aa9ff"/><text x="19" y="16" font-size="13" text-anchor="middle" fill="#0b1726"></text></g>`;
+  s += `<rect x="0" y="0" width="${Wd}" height="${felt}" fill="url(#pkFelt)"/>`;
+  s += `<g id="qtBadge" style="display:none"><rect rx="8" width="38" height="22" class="qb"/><text x="19" y="16" font-size="13" text-anchor="middle" class="qbt"></text></g>`;
   svg.innerHTML = s;
-  PIANO.geom = { ww, bh, pos, Hd };
+  PIANO.geom = { ww, bh: bh + felt, pos, Hd };
   lastKey = null; lastNext = null;
 }
 let lastKey = null, lastNext = null;
@@ -410,20 +472,21 @@ function drawPlot() {
   const left = 70, top = 26, bottom = 22;
   cv.style.width = W + "px"; cv.style.height = Hh + "px"; cv.width = W * dpr; cv.height = Hh * dpr;
   const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, Hh);
+  const ACC = cssv("--accent"), DIM = cssv("--dim"), GQ = cssv("--grid-q"), GL = cssv("--grid");
   const pw = W - left - 8, ph = Hh - top - bottom, D = R.duration || 1;
   const X = (t) => left + (t / D) * pw, Y = (c) => top + ph - ((c - R.c_min) / (R.c_max - R.c_min)) * ph;
   g.font = "11px Segoe UI, sans-serif"; g.textBaseline = "middle";
   const pxq = ph / ((R.c_max - R.c_min) / 50);
   R.grid.forEach((gl) => { const y = Y(gl.c); if (y < top - 1 || y > top + ph + 1) return;
-    g.strokeStyle = gl.tonic ? "#5aa9ff" : gl.qt ? "#25252a" : "#303036"; g.setLineDash(gl.tonic ? [4, 3] : []);
+    g.strokeStyle = gl.tonic ? ACC : gl.qt ? GQ : GL; g.setLineDash(gl.tonic ? [4, 3] : []);
     g.beginPath(); g.moveTo(left, y); g.lineTo(left + pw, y); g.stroke();
-    if ((gl.scale && pxq >= 5) || gl.tonic) { g.fillStyle = gl.tonic ? "#5aa9ff" : "#9a9aa5"; g.textAlign = "right"; g.fillText(gl.label, left - 5, y); } });
+    if ((gl.scale && pxq >= 5) || gl.tonic) { g.fillStyle = gl.tonic ? ACC : DIM; g.textAlign = "right"; g.fillText(gl.label, left - 5, y); } });
   g.setLineDash([]);
   R.sections.forEach((s) => { const x0 = X(s.start), x1 = X(s.end);
     g.fillStyle = s.color + "22"; g.fillRect(x0, top, x1 - x0, ph);
     g.fillStyle = s.color + "66"; g.fillRect(x0 + 1, 3, Math.max(2, x1 - x0 - 2), top - 7);
     g.fillStyle = "#f2f2f4"; g.textAlign = "center"; if (x1 - x0 > 40) g.fillText(s.name, (x0 + x1) / 2, top / 2 - 1, x1 - x0 - 8); });
-  const colorAt = (t) => { for (const s of R.sections) if (t >= s.start && t < s.end) return s.color; return "#5aa9ff"; };
+  const colorAt = (t) => { for (const s of R.sections) if (t >= s.start && t < s.end) return s.color; return ACC; };
   const t = R.melody.t, c = R.melody.c; g.lineWidth = 1.8; let open = false, col = null;
   for (let i = 0; i < t.length; i++) {
     if (c[i] === null) { if (open) { g.stroke(); open = false; } continue; }
@@ -431,7 +494,7 @@ function drawPlot() {
     if (!open || cc !== col) { if (open) { g.lineTo(x, y); g.stroke(); } g.strokeStyle = cc; col = cc; g.beginPath(); g.moveTo(x, y); open = true; } else g.lineTo(x, y);
   }
   if (open) g.stroke();
-  g.fillStyle = "#9a9aa5"; g.textAlign = "center";
+  g.fillStyle = DIM; g.textAlign = "center";
   const step = [5, 10, 15, 30, 60, 120].find((s) => pw / (D / s) > 55) || 300;
   for (let tt = 0; tt <= D; tt += step) g.fillText(fmt(tt), X(tt), Hh - 10);
   PLOT = { X, top, ph, left, pw, D };

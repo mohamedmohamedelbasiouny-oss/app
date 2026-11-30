@@ -1,5 +1,7 @@
 """تجهيز الملفات اللي بتتحط جوه البرنامج قبل PyInstaller:
-- موديل فصل الصوت Kim_Vocal_2.onnx (MDX-Net) في packaging/models
+- موديل فصل الصوت الأساسي MelBand RoFormer (int8 ONNX، من packaging/models_rof —
+  بيتعمل بـ tools/export_roformer.py في GitHub Actions)
+- الموديل الأسرع Kim_Vocal_2.onnx (MDX-Net) في packaging/models
 - موديل اللحن FCPE (ONNX، متحوّل من torchfcpe ومحفوظ في packaging/models_src)
 - ffmpeg و deno في packaging/bin
 """
@@ -24,6 +26,11 @@ def main() -> None:
             print("downloading", name)
             urllib.request.urlretrieve(UVR + name, dest)
         print(name, dest.stat().st_size // 1_000_000, "MB")
+    rof = HERE / "models_rof"
+    if rof.is_dir():
+        for f in rof.iterdir():
+            shutil.copy2(f, models / f.name)
+            print("copied", f.name, f.stat().st_size // 1_000_000, "MB")
     for f in (HERE / "models_src").iterdir():
         shutil.copy2(f, models / f.name)
         print("copied", f.name)
@@ -39,6 +46,13 @@ def main() -> None:
     print("fcpe ok, median f0:", float(np.nanmedian(f0)))
     v, i = MdxSeparator(models).separate(np.zeros((2, 44100 * 3), np.float32))
     print("mdx ok", v.shape)
+    from maqam_app.engine.separate_roformer import RoformerSeparator, model_files
+
+    if model_files(models) is None:
+        raise SystemExit("RoFormer model missing (packaging/models_rof)")
+    v, i = RoformerSeparator(models).separate(
+        (0.1 * np.random.default_rng(0).standard_normal((2, 44100 * 3))).astype(np.float32))
+    print("roformer ok", v.shape)
 
     bindir = HERE / "bin"
     bindir.mkdir(exist_ok=True)

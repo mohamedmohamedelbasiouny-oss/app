@@ -34,7 +34,8 @@
 | تتمرن على مهل | غيّر **السرعة** (×0.5، ×0.75 …) — الطبقة مش بتتغير |
 | تعيد جزء | **A** في أول الجزء و **B** في آخره، والجزء يتكرر |
 | تكبّر/تصغّر اللوحات | اسحب الفاصل اللي بين اللوحات (البرنامج بيفتكر المقاسات) |
-| تصدّر | **MIDI** للحن، **التقرير** (تقدر تطبعه أو تحفظه PDF)، و **CSV** للنوتات |
+| تصدّر | **MIDI** للحن، **التقرير** (تقدر تطبعه أو تحفظه PDF)، **CSV** للنوتات، و **المسارات كلها** (المطرب، الموسيقى، الإيقاع، البيانو) WAV أو MP3 — كله بيتحفظ في التنزيلات |
+| تغيّر الألوان | ⚙ الإعدادات ← **ألوان البرنامج** (ليلي، ذهبي، زمردي، فاتح) |
 
 **الصيغ:** MP3, WAV, M4A, FLAC, AAC, OGG, OPUS, WMA, AIFF … وملفات الفيديو (MP4, MKV, MOV …).
 **الأغاني الطويلة** بتتقسم مقاطع جوه البرنامج للفصل، وتتجمع في الآخر في نوتة واحدة.
@@ -84,7 +85,7 @@
 | المرحلة | الملف | الطريقة |
 |---|---|---|
 | تحميل الصوت | `maqam_app/audio_io.py`, `youtube.py` | ffmpeg لأي صيغة، yt-dlp لليوتيوب |
-| فصل الصوت | `maqam_app/separation.py`, `engine/separate_mdx.py` | MDX-Net (Kim Vocal 2) بـ ONNX Runtime — الموسيقى = الأغنية − المطرب |
+| فصل الصوت | `maqam_app/separation.py`, `engine/separate_roformer.py`, `engine/separate_mdx.py` | MelBand RoFormer (Kim، أدق موديل مجاني — int8 ONNX) والأسرع MDX-Net (Kim Vocal 2) — الموسيقى = الأغنية − المطرب |
 | اللحن | `maqam_app/pitch.py`, `engine/pitch_fcpe.py` | FCPE بـ ONNX (احتياطي: pYIN) |
 | الضبط والربع تون | `maqam_app/tuning.py`, `maqam_detect.py` | انحراف التسجيل عن 440 بيتحدد مع القرار والمقام مع بعض |
 | المقامات والتحويلات | `maqam_app/maqam_detect.py`, `maqam_db.py`, `data/learned_templates.npz` | توزيع بدقة 10 سنت + قوالب نظرية وقوالب متعلّمة من تسجيلات حقيقية + Viterbi |
@@ -110,7 +111,7 @@ python main.py --selftest           # فحص ذاتي
 **بناء الـ Setup:** تلقائي على GitHub Actions (`.github/workflows/build-windows.yml`):
 اختبارات ← PyInstaller ← فحص ذاتي للـ exe ← Inno Setup.
 
-أدوات التطوير في `tools/`: `tune_maqam.py` (تقييم دقة المقامات على أغاني معروفة)
+أدوات التطوير في `tools/`: `export_roformer.py` (تحويل موديل RoFormer لـ ONNX int8 — بيشتغل لوحده في GitHub Actions)، `tune_maqam.py` (تقييم دقة المقامات على أغاني معروفة)
 و `learn_templates.py` (تعلّم القوالب من بيانات MaqamNet العامة — بيقرا ملفات أرقام بس).
 
 ## لو حصلت مشكلة

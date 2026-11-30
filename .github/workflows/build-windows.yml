@@ -23,6 +23,30 @@ jobs:
       - name: Install requirements
         run: python -m pip install --upgrade pip && pip install -r requirements.txt pyinstaller pytest pillow
 
+      # موديل فصل الصوت MelBand RoFormer: بنحوّله لـ ONNX (int8) مرة واحدة ونحفظه في الكاش
+      - name: Cache RoFormer ONNX
+        id: rofcache
+        uses: actions/cache@v4
+        with:
+          path: packaging/models_rof
+          key: roformer-int8-${{ hashFiles('tools/export_roformer.py', 'tools/roformer/**') }}
+
+      - name: Export RoFormer to ONNX (separate venv, CPU torch)
+        if: steps.rofcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python -m venv exportenv
+          exportenv\Scripts\python -m pip install --upgrade pip
+          exportenv\Scripts\pip install torch --index-url https://download.pytorch.org/whl/cpu
+          exportenv\Scripts\pip install "einops==0.8.2" "beartype==0.18.5" "rotary-embedding-torch==0.6.5" librosa onnx onnxruntime pyyaml packaging
+          New-Item -ItemType Directory -Force -Path rof_src | Out-Null
+          $B = "https://github.com/nomadkaraoke/python-audio-separator/releases/download/model-configs"
+          Invoke-WebRequest "$B/vocals_mel_band_roformer.yaml" -OutFile rof_src\vocals_mel_band_roformer.yaml
+          Invoke-WebRequest "$B/vocals_mel_band_roformer.ckpt" -OutFile rof_src\vocals_mel_band_roformer.ckpt
+          exportenv\Scripts\python -I tools\export_roformer.py rof_src packaging\models_rof --int8
+          if ($LASTEXITCODE -ne 0) { throw "RoFormer export failed" }
+          Get-ChildItem packaging\models_rof
+
       - name: Prepare ONNX models + ffmpeg + deno
         run: python packaging/prepare_build.py
 
@@ -32,7 +56,7 @@ jobs:
       - name: Build exe (PyInstaller)
         run: pyinstaller packaging/maqam.spec --noconfirm --distpath dist --workpath build
 
-      - name: Self-test the built exe (MDX separation + FCPE + score + PDF)
+      - name: Self-test the built exe (RoFormer separation + FCPE + score + worker)
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "dist\MaqamAnalyzer\MaqamAnalyzer.exe" -ArgumentList "--selftest","selftest.json" -Wait -PassThru

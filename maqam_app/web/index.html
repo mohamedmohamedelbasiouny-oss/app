@@ -118,7 +118,9 @@
 <div class="modal" id="settingsModal" hidden>
   <div class="dialog">
     <h3>الإعدادات</h3>
-    <label class="row"><input type="checkbox" id="setAI"> فصل صوت المطرب بالذكاء الاصطناعي (MDX-Net — موصى به)</label>
+    <label class="row"><input type="checkbox" id="setAI"> فصل صوت المطرب بالذكاء الاصطناعي (موصى به)</label>
+    <label class="col">موديل فصل الصوت
+      <select id="setSep"><option value="best">MelBand RoFormer — الأدق (موصى به، أبطأ شوية)</option><option value="fast">MDX-Net — أسرع، أقل دقة</option></select></label>
     <label class="col">استخراج اللحن
       <select id="setEngine"><option value="auto">FCPE — دقيق وسريع (موصى به)</option><option value="pyin">pYIN (احتياطي)</option></select></label>
     <label class="col">مصدر اللحن
@@ -127,6 +129,13 @@
         <option value="vocals">صوت المطرب بس</option>
         <option value="instruments">الآلات بس</option>
         <option value="mix">الأغنية كاملة من غير فصل</option>
+      </select></label>
+    <label class="col">ألوان البرنامج
+      <select id="setTheme">
+        <option value="midnight">ليلي أزرق</option>
+        <option value="gold">ذهبي دافي</option>
+        <option value="emerald">زمردي</option>
+        <option value="light">فاتح</option>
       </select></label>
     <div class="dim" id="setDevice"></div>
     <div class="row end"><button class="btn" id="setCancel">إلغاء</button><button class="btn accent" id="setSave">حفظ</button></div>

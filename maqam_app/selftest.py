@@ -58,7 +58,7 @@ def run(out_path: str | None = None) -> int:
             "maqam": b.maqam.key == "bayati" and b.tonic == 4,
             "rhythm": res.rhythm.iqa.key == "maqsum" and abs(res.rhythm.bpm - 100) < 5,
             "tuning": abs(res.tuning.offset_cents - 23.6) < 10,
-            "separation": res.separation_method == "mdx",
+            "separation": res.separation_method == "roformer",
             "fcpe": res.pitch.engine == "FCPE",
             "score": res.score is not None and len(res.score.svg_pages) > 0,
             "report": (work / "selftest_report.html").stat().st_size > 10000,
