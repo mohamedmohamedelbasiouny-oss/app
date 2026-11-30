@@ -66,6 +66,14 @@ def run(out_path: str | None = None) -> int:
                            .learned_templates()) >= 6,
             "web": (__import__("maqam_app.mobile.server", fromlist=["x"]).WEB / "app.js").exists(),
         }
+        # التحليل في عملية منفصلة (زي البرنامج الحقيقي) — لازم يشتغل جوه الـ exe
+        from . import worker
+        t = time.time()
+        short = work / "selftest_short.wav"
+        sf.write(short, y[: SR * 12], SR)
+        wres = worker.run_analysis(str(short), False, Settings(use_demucs=False))
+        report["worker_seconds"] = round(time.time() - t, 1)
+        checks["worker"] = len(wres.notes) > 5
         report["checks"] = checks
         report["ok"] = all(checks.values())
     except Exception:
