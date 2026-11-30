@@ -259,30 +259,45 @@ class MobileServer:
             return hq, "hq"
         self._start_hq(src, hq, rate)
         if want_hq:
-            return None, "pending"
-        with self._tempo_lock:
+            with self._tempo_lock:
+                failed = str(hq) in self._hq_failed
+            return (None, "failed") if failed else (None, "pending")
+        with self._file_lock(str(fast)):          # قفل لكل ملف — طلبات المسارات التانية مش بتستنى
             if not fresh(fast):
                 stretch_file(src, fast, rate, hq=False)
         return fast, "fast"
 
     _hq_jobs: set = set()
+    _hq_failed: set = set()
+    _hq_sem = threading.Semaphore(1)             # نسخة عالية الجودة واحدة في المرة (ما نتقلش على الجهاز)
+    _locks: dict = {}
+
+    def _file_lock(self, key: str) -> threading.Lock:
+        with self._tempo_lock:
+            return self._locks.setdefault(key, threading.Lock())
 
     def _start_hq(self, src: Path, out: Path, rate: float):
         from ..tempo import stretch_file
         key = str(out)
         with self._tempo_lock:
-            if key in self._hq_jobs:
+            if key in self._hq_jobs or key in self._hq_failed:
                 return
             self._hq_jobs.add(key)
 
         def run():
+            ok = False
             try:
-                stretch_file(src, out, rate, hq=True)
+                with self._hq_sem:
+                    if not out.exists():
+                        stretch_file(src, out, rate, hq=True)
+                ok = True
             except Exception:
                 pass
             finally:
                 with self._tempo_lock:
                     self._hq_jobs.discard(key)
+                    if not ok:
+                        self._hq_failed.add(key)       # ما نعيدش المحاولة كل شوية
         threading.Thread(target=run, daemon=True).start()
 
     def _save_stems(self, res, folder: Path, fmt: str) -> dict:

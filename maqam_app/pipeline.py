@@ -218,7 +218,7 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
     timings["total"] = time.time() - t0
     if not os.environ.get("MAQAM_NO_PRUNE"):
         try:
-            prune_cache()
+            prune_cache(protect={file_hash(path)})
         except Exception:
             pass
     if progress:
@@ -226,7 +226,7 @@ def analyze_file(path: str | Path, settings: Settings | None = None,
     return res
 
 
-def prune_cache(keep: int = 6) -> None:
+def prune_cache(keep: int = 6, protect: set[str] | None = None) -> None:
     """الملفات المؤقتة (المسارات، أصوات التمرين، نسخ السرعات) بتتحفظ لآخر كام أغنية بس —
     عشان التبديل يبقى فوري من غير ما الهارد يتملي. الحفظ الدائم بيبقى من «تصدير» بس."""
     import re
@@ -241,8 +241,11 @@ def prune_cache(keep: int = 6) -> None:
             continue
         if m:
             groups.setdefault(m.group(1), []).append(f)
-    newest = sorted(groups, key=lambda k: max(x.stat().st_mtime for x in groups[k]), reverse=True)
-    for k in newest[keep:]:
+    protect = protect or set()
+    # الأغنية اللي لسه متحللة دايمًا محمية (حتى لو ملفاتها قديمة ومستخدمة من الكاش)
+    newest = sorted((k for k in groups if k not in protect),
+                    key=lambda k: max(x.stat().st_mtime for x in groups[k]), reverse=True)
+    for k in newest[max(0, keep - len(protect & groups.keys())):]:
         for f in groups[k]:
             try:
                 shutil.rmtree(f) if f.is_dir() else f.unlink()

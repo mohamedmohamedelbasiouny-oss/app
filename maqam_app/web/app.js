@@ -255,7 +255,7 @@ function setView(v) {
   $("viewPractice").hidden = v !== "practice"; $("viewPlot").hidden = v !== "plot";
   store.set("view", v);
   if (v === "plot") drawPlot();
-  else if (!SC || !SC._u || !NOTEPOS.length) relayout();     // النوتة متقاسة قبل كده → مفيش إعادة حساب
+  else { measureScore(); drawPiano(); }     // القياس متخزن — ده حساب بس (السطور والكيبورد على المقاس الحالي)
 }
 function showTab(t) {
   $("sideTabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
@@ -389,6 +389,7 @@ async function loadScore() {
   SC._u = null;
   $("score").querySelectorAll("g.note").forEach((g) => g.addEventListener("click", () => { if (SX.moved) return; const n = SC.notes.find((n) => n.ids.includes(g.id)); if (n) playFrom(n.s); }));
   const keys = SC.notes.map((n) => n.key);
+  if (!keys.length) { PIANO = null; return; }
   let lo = Math.floor(Math.min(...keys) / 12) * 12, hi = (Math.floor(Math.max(...keys) / 12) + 1) * 12;
   if (hi - lo < 24) hi = lo + 24; PIANO = { lo, hi: Math.min(hi, lo + 48) };
   requestAnimationFrame(() => { measureScore(); drawPiano(); });
@@ -492,8 +493,9 @@ function pianoLayout(W, Hav) {
   return { lo, hi, ww, keyH };
 }
 function drawPiano() {
-  if (!PIANO || !R) return;
+  if (!PIANO || !R || $("viewPractice").hidden) return;
   const svg = $("piano"), box = svg.getBoundingClientRect();
+  if (box.width < 50 || box.height < 30) return;          // اللوحة مخفية أو لسه ماتعرضتش
   const W = Math.max(300, box.width), Hav = Math.max(50, box.height);
   const felt = 6, L = pianoLayout(W, Hav - felt), { ww, keyH } = L;
   const H = keyH + felt, y0 = Hav - H;                 // الكيبورد تحت، ومن غير مط
@@ -606,7 +608,8 @@ function setSource() {
 }
 function newSong() {
   // أغنية جديدة: نفضّي الذاكرة، ونحمّل اللي هيتسمع الأول، وبعدين الباقي في الخلفية
-  au.reset(); au.duration = R.duration; au.rate = 1; $("speedSel").value = "1";
+  au.reset(); au.duration = R.duration; $("speedSel").value = "1";
+  loop.a = loop.b = null; loop.on = false; ["loopA", "loopB", "loopT"].forEach((id) => $(id).classList.remove("on"));
   const [lead, bg] = chosenTracks();
   au.tracks = { lead, bg };
   const first = [lead, bg].filter(Boolean);
@@ -630,10 +633,13 @@ function setupPlayer() {
   $("seek").addEventListener("input", () => { seeking = true; fill($("seek")); $("pCur").textContent = fmt(($("seek").value / 1000) * (R ? R.duration : 0)); });
   $("seek").addEventListener("change", () => { if (R) { au.seek(($("seek").value / 1000) * R.duration); SX.follow = true; } seeking = false; });
   $("leadSel").onchange = $("bgSel").onchange = setSource;
-  $("speedSel").onchange = () => au.setRate(+$("speedSel").value).catch(() => toast("مقدرتش أجهّز السرعة دي"));
+  $("speedSel").onchange = () => au.setRate(+$("speedSel").value).then((ok) => { if (!ok) $("speedSel").value = String(au.targetRate); });
+  au.on("error", (m) => toast(m));
   $("vol").oninput = () => { au.volume = $("vol").value / 100; fill($("vol")); store.set("vol", +$("vol").value); };
   $("vol").value = store.get("vol", 85); au.volume = $("vol").value / 100; fill($("vol")); fill($("seek"));
-  $("loopA").onclick = () => { loop.a = au.currentTime; $("loopA").classList.add("on"); if (loop.b !== null && loop.b <= loop.a) { loop.b = null; $("loopB").classList.remove("on"); } toast("بداية التكرار " + fmt(loop.a)); };
+  $("loopA").onclick = () => { loop.a = au.currentTime; $("loopA").classList.add("on");
+    if (loop.b !== null && loop.b <= loop.a) { loop.b = null; loop.on = false; $("loopB").classList.remove("on"); $("loopT").classList.remove("on"); }
+    applyLoop(); toast("بداية التكرار " + fmt(loop.a)); };
   $("loopB").onclick = () => { loop.b = au.currentTime; $("loopB").classList.add("on"); if (loop.a !== null && loop.b > loop.a) { loop.on = true; $("loopT").classList.add("on"); applyLoop(); } toast("نهاية التكرار " + fmt(loop.b)); };
   $("loopT").onclick = () => { loop.on = !loop.on && loop.a !== null && loop.b > loop.a; $("loopT").classList.toggle("on", loop.on);
     if (!loop.on) { loop.a = loop.b = null; $("loopA").classList.remove("on"); $("loopB").classList.remove("on"); } applyLoop(); };

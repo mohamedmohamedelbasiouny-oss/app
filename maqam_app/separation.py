@@ -71,11 +71,12 @@ def _percussive(y: np.ndarray, sr: int) -> np.ndarray:
 
 
 def roformer_available() -> bool:
+    """فيه أي موديل RoFormer (FT2 Bleedless أو Kim)؟"""
     try:
         import onnxruntime  # noqa: F401
 
-        from .engine.separate_roformer import model_files
-        return model_files(paths.models_dir()) is not None
+        from .engine.separate_roformer import best_single
+        return best_single(paths.models_dir()) is not None
     except Exception:
         return False
 

@@ -55,12 +55,18 @@ class Rmvpe:
     def mel(self, y: np.ndarray) -> np.ndarray:
         """y بـ 16 كيلو → log-mel (128, frames) زي torch.stft(center=True)."""
         pad = N_FFT // 2
+        if len(y) <= pad:                                   # مقطع قصير جدًا: reflect محتاج طول أكبر
+            y = np.pad(y, (0, pad + 1 - len(y)))
         yp = np.pad(y, (pad, pad), mode="reflect")
         n = 1 + (len(yp) - N_FFT) // HOP
-        idx = np.arange(N_FFT)[None, :] + HOP * np.arange(n)[:, None]
-        mag = np.abs(np.fft.rfft(yp[idx] * self.win, axis=-1)).astype(np.float32)   # (n, 513)
-        mel = self.mel_basis @ mag.T
-        return np.log(np.maximum(mel, 1e-5)).astype(np.float32)
+        out = np.empty((self.mel_basis.shape[0], n), np.float32)
+        # على أجزاء (حوالي دقيقة في المرة) عشان الأغاني الطويلة جدًا ما تاكلش الذاكرة
+        for a in range(0, n, 6000):
+            b = min(n, a + 6000)
+            idx = np.arange(N_FFT)[None, :] + HOP * np.arange(a, b)[:, None]
+            mag = np.abs(np.fft.rfft(yp[idx] * self.win, axis=-1)).astype(np.float32)   # (k, 513)
+            out[:, a:b] = self.mel_basis @ mag.T
+        return np.log(np.maximum(out, 1e-5))
 
     def hidden(self, mel: np.ndarray, chunk: int = 3200, ctx: int = 64) -> np.ndarray:
         """الشبكة على أجزاء (عشان الذاكرة) مع سياق من الناحيتين."""
